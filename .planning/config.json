@@ -1,0 +1,25 @@
+{
+  "project": "Retail Basket Intelligence",
+  "course": "BCS586",
+  "institution": "AJ Institute of Engineering & Technology, Mangaluru",
+  "team": [
+    { "name": "Likhith M Shetty", "usn": "4JK24CS063", "role": "Data Preparation & Pipeline Foundation", "branch": "feat/likhith" },
+    { "name": "Pragathi M Prabhu", "usn": "4JK24CS082", "role": "Association Rule Mining & Time Analysis", "branch": "feat/pragathi" },
+    { "name": "Khushi K Kantaria", "usn": "4JK24CS056", "role": "Cart Recommender & Hit-Rate Evaluation", "branch": "feat/khushi" },
+    { "name": "S B Adhya", "usn": "4JK24CS103", "role": "Streamlit Interface & Documentation", "branch": "feat/sba" }
+  ],
+  "dataset": {
+    "name": "UCI Online Retail",
+    "id": 352,
+    "doi": "10.24432/C5BW33",
+    "rows": 541909,
+    "period": "Dec 2010 - Dec 2011",
+    "columns": ["InvoiceNo", "StockCode", "Description", "Quantity", "InvoiceDate", "UnitPrice", "CustomerID", "Country"]
+  },
+  "stack": ["Python 3.9+", "Pandas", "NumPy", "mlxtend", "Plotly", "Streamlit", "openpyxl"],
+  "timeline_weeks": 6,
+  "honesty_rule": true,
+  "dashboard_tabs": ["Explore", "Rules", "Time Compare", "Recommend", "Evaluation"],
+  "requirements": ["DATA-01", "DATA-02", "MINING-01", "MINING-02", "REC-01", "EVAL-01"],
+  "status": "planning_only"
+}
