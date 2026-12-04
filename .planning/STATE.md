@@ -1,8 +1,8 @@
 # State: Retail Basket Intelligence
 
-**Last updated:** 2026-11-XX  
+**Last updated:** 2026-12-04  
 **Current phase:** Week 1 — Foundation & Data Contract  
-**Overall status:** ⬜ Planning only — nothing built yet
+**Overall status:** 🟡 In progress — L1 complete
 
 ## Phase Progress
 
@@ -20,7 +20,7 @@
 ### Likhith (L1–L8)
 | Code | Status | Notes |
 |------|--------|-------|
-| L1 | ⬜ Pending | Repo not initialized |
+| L1 | ✅ Complete | UCI dataset downloaded, inspected, data_loading.py created |
 | L2 | ⬜ Pending | UCI not downloaded |
 | L3 | ⬜ Pending | |
 | L4 | ⬜ Pending | |
