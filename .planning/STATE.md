@@ -1,15 +1,15 @@
 # State: Retail Basket Intelligence
 
-**Last updated:** 2026-12-04  
-**Current phase:** Week 1 — Foundation & Data Contract  
-**Overall status:** 🟡 In progress — L1 complete
+**Last updated:** 2026-12-05  
+**Current phase:** Week 2 — Cleaning & Static Rule Mining  
+**Overall status:** 🟢 In progress — L1, L2, L3 complete; L4 included in L3
 
 ## Phase Progress
 
 | Phase | Weeks | Status | Completed Tasks |
 |-------|-------|--------|-----------------|
-| Foundation & Data Contract | Week 1 | ⬜ Not started | — |
-| Cleaning & Static Rule Mining | Week 2 | ⬜ Not started | — |
+| Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
+| Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3 |
 | Time-Aware Comparison | Week 3 | ⬜ Not started | — |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
@@ -20,20 +20,20 @@
 ### Likhith (L1–L8)
 | Code | Status | Notes |
 |------|--------|-------|
-| L1 | ✅ Complete | UCI dataset downloaded, inspected, data_loading.py created |
-| L2 | ⬜ Pending | UCI not downloaded |
-| L3 | ⬜ Pending | |
-| L4 | ⬜ Pending | |
-| L5 | ⬜ Pending | Depends on L4, P2 |
-| L6 | ⬜ Pending | |
-| L7 | ⬜ Pending | |
-| L8 | ⬜ Pending | |
+| L1 | ✅ Complete | UCI dataset downloaded, inspected, data_loading.py created — merged to main |
+| L2 | ✅ Complete | Cleaning pipeline — cleaning.py + test_cleaning.py — merged to main |
+| L3 | ✅ Complete | StockCode lookup + basket matrix — basket_matrix.py + test_basket_matrix.py — merged to main |
+| L4 | ✅ Complete | Boolean basket matrix — included in L3 (build_basket_matrix in basket_matrix.py) |
+| L5 | ⬜ Pending | Depends on P2 (Pragathi's static Apriori) |
+| L6 | ⬜ Pending | Depends on L5 |
+| L7 | ⬜ Pending | Depends on L6 + P2 |
+| L8 | ⬜ Pending | Depends on L7 |
 
 ### Pragathi (P1–P8)
 | Code | Status | Notes |
 |------|--------|-------|
 | P1 | ⬜ Pending | |
-| P2 | ⬜ Pending | Depends on L4 |
+| P2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
 | P3 | ⬜ Pending | Depends on L6 |
 | P4 | ⬜ Pending | |
 | P5 | ⬜ Pending | |
@@ -49,15 +49,15 @@
 | K3 | ⬜ Pending | Depends on P6 |
 | K4 | ⬜ Pending | |
 | K5 | ⬜ Pending | Depends on P7 |
-| K6 | ⬜ Pending | |
-| K7 | ⬜ Pending | |
-| K8 | ⬜ Pending | |
+| K6 | ⬜ Pending | Depends on K5 |
+| K7 | ⬜ Pending | Depends on K6 |
+| K8 | ⬜ Pending | Depends on K4 |
 
 ### S B Adhya (S1–S10)
 | Code | Status | Notes |
 |------|--------|-------|
 | S1 | ⬜ Pending | Depends on L1 |
-| S2 | ⬜ Pending | Depends on L4 |
+| S2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
 | S3 | ⬜ Pending | Depends on P2 |
 | S4 | ⬜ Pending | Depends on P6 |
 | S5 | ⬜ Pending | Depends on K4 |
@@ -69,16 +69,18 @@
 
 ## Active PRs
 
-None — no branches created yet.
+None — all PRs merged.
 
 ## Merged PRs
 
-None — no code merged yet.
+- PR #1: L1 — UCI dataset + data_loading module
+- PR #2: L2 — Cleaning pipeline
+- PR #3: L3 — StockCode lookup + basket matrix
 
 ## Honesty Rule Compliance
 
 - No UCI results claimed (nothing computed yet)
-- All task codes marked "⬜ Pending" reflect actual state
+- Task codes reflect actual state: L1–L4 complete, L5–L8 pending
 - No illustrative results presented as real
 
 ---
