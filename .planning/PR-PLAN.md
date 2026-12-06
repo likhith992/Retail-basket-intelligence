@@ -32,10 +32,10 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
-| L1 | Initialize GitHub repo; create `requirements.txt`; download UCI Online Retail; inspect columns, data types, missing values | `.gitignore`, `requirements.txt`, `data/online_retail.csv`, `src/data_loading.py` | Repo exists; dependencies install; UCI dataset loaded and inspected; column schema defined | — | ⬜ Pending |
-| L2 | Build cleaning pipeline: drop missing keys, cancelled invoices (InvoiceNo starts with "C"), non-positive qty/price, duplicates | `src/cleaning.py`, `tests/test_cleaning.py` | Cleaning removes invalid rows; before/after row counts documented; unit tests pass | L1 | ⬜ Pending |
-| L3 | Build StockCode → Description lookup table with conflict logging | `src/cleaning.py`, `src/basket_matrix.py` | StockCode used as product key; conflicts logged for same StockCode with multiple descriptions | L2 | ⬜ Pending |
-| L4 | Build Boolean invoice × product basket matrix with aggressive rare-product filtering | `src/basket_matrix.py` | One row per invoice, one Boolean column per product; rare products filtered; memory-aware for 8 GB RAM | L3 | ⬜ Pending |
+| L1 | Initialize GitHub repo; create `requirements.txt`; download UCI Online Retail; inspect columns, data types, missing values | `.gitignore`, `requirements.txt`, `data/online_retail.csv`, `src/data_loading.py` | Repo exists; dependencies install; UCI dataset loaded and inspected; column schema defined | — | ✅ Complete — PR #1 merged |
+| L2 | Build cleaning pipeline: drop missing keys, cancelled invoices (InvoiceNo starts with "C"), non-positive qty/price, duplicates | `src/cleaning.py`, `tests/test_cleaning.py` | Cleaning removes invalid rows; before/after row counts documented; unit tests pass | L1 | ✅ Complete — PR #2 merged |
+| L3 | Build StockCode → Description lookup table with conflict logging | `src/cleaning.py`, `src/basket_matrix.py` | StockCode used as product key; conflicts logged for same StockCode with multiple descriptions | L2 | ✅ Complete — PR #3 merged |
+| L4 | Build Boolean invoice × product basket matrix with aggressive rare-product filtering | `src/basket_matrix.py` | One row per invoice, one Boolean column per product; rare products filtered; memory-aware for 8 GB RAM | L3 | ✅ Complete — Included in PR #3 |
 | L5 | Integrate end-to-end pipeline: cleaning → basket matrix → static mining → rules | `src/data_loading.py`, `src/cleaning.py`, `src/basket_matrix.py`, `src/mining.py` | Full pipeline runs from upload to static Apriori rules without crashing | L4 + P2 | ⬜ Pending |
 | L6 | Smoke-test data flow; capture before/after row counts for cleaning | `tests/test_cleaning.py`, `data/cleaned_sample.csv` | Data flow verified end-to-end; cleaning stats visible | L5 | ⬜ Pending |
 | L7 | Integration verification: cleaning → basket matrix → static mining → rules end-to-end smoke test | `tests/test_pipeline.py`, `src/pipeline_integration.py` | End-to-end pipeline smoke test passes; output rules match static Apriori results | L6 + P2 | ⬜ Pending |
@@ -53,7 +53,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ⬜ Pending |
-| P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ⬜ Pending |
+| P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ⬜ Ready — L4 complete, can start |
 | P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ⬜ Pending |
 | P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ⬜ Pending |
 | P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ⬜ Pending |
@@ -93,7 +93,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | S1 | Scaffold Streamlit project; basic app layout; file uploader; sidebar for mining thresholds | `src/app.py`, `streamlit_app.py` | App runs locally; uploader accepts CSV/Excel; sidebar sliders functional | L1 | ⬜ Pending |
-| S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ⬜ Pending |
+| S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ⬜ Ready — L4 complete, can start |
 | S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ⬜ Pending |
 | S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 | ⬜ Pending |
 | S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ⬜ Pending |
@@ -194,14 +194,15 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 
 ## Unresolved / Pending
 
-- UCI dataset not yet downloaded (L1 pending)
-- No code written yet — only planning files exist (honesty rule)
+- UCI dataset downloaded & cleaned (L1-L2 complete)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4 complete)
 - Contracts #1–#7 not yet signed off
-- `requirements.txt` not yet consolidated
-- `src/app.py` skeleton not yet integrated with backend
-- Team member GitHub usernames not yet added as collaborators
+- `requirements.txt` consolidated
+- `src/app.py` skeleton exists, not yet integrated with backend
+- Team member GitHub usernames added as collaborators
 - No branch protection rules configured on `main`
 - Report and slides not started (S9, S10 pending)
+- L5–L8 pending (L5 depends on Pragathi's P2)
 
 ---
 
@@ -210,7 +211,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | Week | PR Deadline | Target Branch | Focus | Owners |
 |------|-------------|---------------|-------|--------|
 | 1 | End of Week 1 | `main` | Repo setup, data inspection, UI shell | Likhith, S B Adhya |
-| 2 | End of Week 2 | `main` | Cleaning, static mining, fixture tests | Likhith, Pragathi |
+| 2 | End of Week 2 | `main` | Cleaning complete (L2), Basket matrix complete (L3-L4) | Likhith |
 | 3 | End of Week 3 | `main` | Basket matrix, time windows, recommender logic | Likhith, Pragathi, Khushi |
 | 4 | End of Week 4 | `main` | FP-Growth (opt), evaluation, UI tabs | Pragathi, Khushi, S B Adhya |
 | 5 | End of Week 5 | `main` | Full integration, caching, smoke tests | All |
