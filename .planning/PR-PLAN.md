@@ -52,7 +52,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
-| P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ⬜ Pending |
+| P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ✅ Complete — `feat/pragathi` (PR pending) |
 | P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ⬜ Ready — L4 complete, can start |
 | P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ⬜ Pending |
 | P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ⬜ Pending |
@@ -195,7 +195,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 ## Unresolved / Pending
 
 - UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4 complete)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1–L4 complete), src/mining.py contract helpers (P1 complete on `feat/pragathi`)
 - Contracts #1–#7 not yet signed off
 - `requirements.txt` consolidated
 - `src/app.py` skeleton exists, not yet integrated with backend
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-11-XX — All task codes (L1–L8, P1–P8, K1–K8, S1–S10) mapped to 6-week execution plan. Nothing built yet.*
+*Last updated: 2026-12-08 — L1–L4 complete; P1 (rule schema + mining contract) complete on `feat/pragathi`; P2 next.*

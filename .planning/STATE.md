@@ -1,8 +1,8 @@
 # State: Retail Basket Intelligence
 
-**Last updated:** 2026-12-05  
+**Last updated:** 2026-12-08  
 **Current phase:** Week 2 — Cleaning & Static Rule Mining  
-**Overall status:** 🟢 In progress — L1, L2, L3 complete; L4 included in L3
+**Overall status:** 🟢 In progress — L1–L4 complete; P1 complete on `feat/pragathi`
 
 ## Phase Progress
 
@@ -32,7 +32,7 @@
 ### Pragathi (P1–P8)
 | Code | Status | Notes |
 |------|--------|-------|
-| P1 | ⬜ Pending | |
+| P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — on `feat/pragathi`, PR pending |
 | P2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
 | P3 | ⬜ Pending | Depends on L6 |
 | P4 | ⬜ Pending | |
@@ -69,7 +69,8 @@
 
 ## Active PRs
 
-None — all PRs merged.
+None yet — P1 is committed on `feat/pragathi`; PR to be opened with P2 (or
+separately) after review.
 
 ## Merged PRs
 
@@ -79,8 +80,8 @@ None — all PRs merged.
 
 ## Honesty Rule Compliance
 
-- No UCI results claimed (nothing computed yet)
-- Task codes reflect actual state: L1–L4 complete, L5–L8 pending
+- No UCI results claimed (P2 not run yet)
+- Task codes reflect actual state: L1–L4 and P1 complete, P2–P8 pending
 - No illustrative results presented as real
 
 ---
