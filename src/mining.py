@@ -1,0 +1,354 @@
+"""
+Association Rule Mining — P1 contract
+=====================================
+
+Contract and shared helpers for static association-rule mining. The rules
+produced here feed the Rules tab (S3), the time-aware comparison (P3–P5), the
+recommender (K2–K4) and the hit-rate evaluation (K5–K7).
+
+P1 fixes the rule output schema, the rule identity scheme and the mlxtend
+call contract. The static Apriori implementation lands in P2
+(:func:`mine_rules`).
+
+Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
+
+References
+----------
+- Full schema and mlxtend API study: ``docs/rule_schema.md``
+- Planning contract stub: ``.planning/contracts/rule_schema.md``
+- Consumer contract: ``docs/recommender_contract.md``
+- Requirement: MINING-01 in ``.planning/REQUIREMENTS.md``
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Iterable as IterableABC
+from typing import Any, Iterable, TypedDict
+
+import pandas as pd
+
+
+#: Columns every static rule DataFrame must provide, in this order.
+REQUIRED_RULE_COLUMNS: tuple[str, ...] = (
+    "rule_id",
+    "antecedent",
+    "consequent",
+    "support",
+    "confidence",
+    "lift",
+)
+
+#: Defaults are deliberately conservative so a full UCI run fits in 8 GB RAM.
+#: Minimum support is the dominant cost driver for Apriori on a
+#: 19,944 × 3,476 basket matrix; 0.02 keeps the candidate explosion in check.
+DEFAULT_MIN_SUPPORT: float = 0.02
+DEFAULT_MIN_CONFIDENCE: float = 0.5
+DEFAULT_MIN_LIFT: float = 1.0
+DEFAULT_MAX_LEN: int | None = 3
+
+#: Rule IDs are direction-sensitive hashes of the canonical rule text.
+RULE_ID_PREFIX: str = "R-"
+RULE_ID_HEX_LENGTH: int = 12
+
+_ITEM_SEPARATOR: str = "\x1f"
+_SIDE_SEPARATOR: str = "=>"
+
+
+class RuleRecord(TypedDict):
+    """One association rule in the record form consumed by ``recommend()``."""
+
+    rule_id: str
+    antecedent: list[str]
+    consequent: list[str]
+    support: float
+    confidence: float
+    lift: float
+
+
+def _as_non_empty_str(value: Any, field: str) -> str:
+    """Return ``value`` as a non-empty string or raise ``ValueError``."""
+    if not isinstance(value, str) or value == "":
+        raise ValueError(f"{field} must be a non-empty string")
+    return value
+
+
+def _as_probability(value: Any, field: str) -> float:
+    """Return ``value`` as a finite float in ``(0, 1]`` or raise ``ValueError``."""
+    number = _as_finite_float(value, field)
+    if not 0.0 < number <= 1.0:
+        raise ValueError(f"{field} must be greater than 0 and at most 1")
+    return number
+
+
+def _as_finite_float(value: Any, field: str) -> float:
+    """Return ``value`` as a finite float or raise ``ValueError``."""
+    if isinstance(value, (bool, str, bytes)):
+        raise ValueError(f"{field} must be a finite number")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a finite number") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{field} must be a finite number")
+    return number
+
+
+def canonicalize_itemset(items: Iterable[str]) -> list[str]:
+    """
+    Normalize one side of a rule (antecedent or consequent).
+
+    Items are validated as non-empty StockCode strings, de-duplicated and
+    sorted. Sorting makes the rule text — and therefore the rule ID —
+    independent of set iteration order, which is what lets P4 match the same
+    rule across time windows.
+
+    Parameters
+    ----------
+    items : Iterable[str]
+        StockCodes from a rule side, for example a ``frozenset`` returned by
+        mlxtend or a plain list.
+
+    Returns
+    -------
+    list[str]
+        Sorted, de-duplicated StockCodes.
+
+    Raises
+    ------
+    ValueError
+        If ``items`` is a bare string / bytes, is not iterable, is empty, or
+        contains a non-string / empty item.
+    """
+    if isinstance(items, (str, bytes)) or not isinstance(items, IterableABC):
+        raise ValueError(
+            "itemset must be an iterable of StockCode strings, not a single string"
+        )
+
+    canonical: set[str] = set()
+    for index, item in enumerate(items):
+        canonical.add(_as_non_empty_str(item, f"itemset[{index}]"))
+
+    if not canonical:
+        raise ValueError("itemset must contain at least one item")
+
+    return sorted(canonical)
+
+
+def make_rule_id(antecedent: Iterable[str], consequent: Iterable[str]) -> str:
+    """
+    Build the stable, direction-sensitive ID for a rule.
+
+    The ID is ``"R-"`` plus the first 12 hex characters of
+    ``sha1(canonical_antecedent + "=>" + canonical_consequent)``. Both sides
+    are canonicalized first, so ``{"A", "B"} -> {"C"}`` always gets the same
+    ID regardless of input order. Direction matters: ``A -> B`` and ``B -> A``
+    are different rules and get different IDs.
+
+    Parameters
+    ----------
+    antecedent : Iterable[str]
+        Trigger StockCodes.
+    consequent : Iterable[str]
+        Suggested StockCodes.
+
+    Returns
+    -------
+    str
+        Rule ID such as ``"R-e09743758a61"``.
+
+    Raises
+    ------
+    ValueError
+        If either side is invalid (see :func:`canonicalize_itemset`).
+    """
+    left = canonicalize_itemset(antecedent)
+    right = canonicalize_itemset(consequent)
+    payload = _ITEM_SEPARATOR.join(left) + _SIDE_SEPARATOR + _ITEM_SEPARATOR.join(right)
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return RULE_ID_PREFIX + digest[:RULE_ID_HEX_LENGTH]
+
+
+def empty_rules_frame() -> pd.DataFrame:
+    """
+    Return an empty rule DataFrame with the contract columns and dtypes.
+
+    This is the required result when mining finds no rules; callers can keep
+    one code path instead of special-casing ``None``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``rule_id``, ``antecedent``, ``consequent``, ``support``,
+        ``confidence``, ``lift`` with zero rows.
+    """
+    return pd.DataFrame(
+        {
+            "rule_id": pd.Series(dtype="object"),
+            "antecedent": pd.Series(dtype="object"),
+            "consequent": pd.Series(dtype="object"),
+            "support": pd.Series(dtype="float64"),
+            "confidence": pd.Series(dtype="float64"),
+            "lift": pd.Series(dtype="float64"),
+        }
+    )
+
+
+def validate_thresholds(
+    min_support: float = DEFAULT_MIN_SUPPORT,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    min_lift: float = DEFAULT_MIN_LIFT,
+    max_len: int | None = DEFAULT_MAX_LEN,
+) -> None:
+    """
+    Validate the mining parameters shared by P2 (static) and P4 (per window).
+
+    Parameters
+    ----------
+    min_support : float, optional
+        Minimum itemset support, ``0 < min_support <= 1``.
+    min_confidence : float, optional
+        Minimum rule confidence, ``0 < min_confidence <= 1``.
+    min_lift : float, optional
+        Minimum rule lift, ``min_lift >= 0``.
+    max_len : int or None, optional
+        Maximum itemset length. ``None`` means no cap; otherwise it must be an
+        integer ``>= 2`` because a rule needs at least one item on each side.
+
+    Raises
+    ------
+    ValueError
+        If any parameter is outside its allowed range.
+    """
+    _as_probability(min_support, "min_support")
+    _as_probability(min_confidence, "min_confidence")
+
+    lift = _as_finite_float(min_lift, "min_lift")
+    if lift < 0.0:
+        raise ValueError("min_lift must be greater than or equal to 0")
+
+    if max_len is None:
+        return
+    if isinstance(max_len, bool) or not isinstance(max_len, int):
+        raise ValueError("max_len must be an integer or None")
+    if max_len < 2:
+        raise ValueError("max_len must be at least 2 (antecedent + consequent)")
+
+
+def rules_to_records(rules: pd.DataFrame) -> list[dict[str, Any]]:
+    """
+    Convert a rule DataFrame into validated record form for ``recommend()``.
+
+    The required columns must be present. ``antecedent`` and ``consequent``
+    are re-canonicalized, so raw mlxtend ``frozenset`` values are converted to
+    sorted ``list[str]``. Extra columns (for example ``window`` or
+    ``lifecycle`` added in P4/P5) are preserved untouched, matching the
+    recommender contract.
+
+    Parameters
+    ----------
+    rules : pandas.DataFrame
+        Rules from :func:`mine_rules` or from the precomputed rule store.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        One dictionary per rule, ready for ``recommend(cart, records)``.
+
+    Raises
+    ------
+    ValueError
+        If ``rules`` is not a DataFrame or a required column is missing.
+    """
+    if not isinstance(rules, pd.DataFrame):
+        raise ValueError("rules must be a pandas DataFrame (use rules_to_records)")
+
+    missing = [column for column in REQUIRED_RULE_COLUMNS if column not in rules.columns]
+    if missing:
+        raise ValueError(f"rules is missing required column(s): {', '.join(missing)}")
+
+    records: list[dict[str, Any]] = []
+    for record in rules.to_dict("records"):
+        record["antecedent"] = canonicalize_itemset(record["antecedent"])
+        record["consequent"] = canonicalize_itemset(record["consequent"])
+        records.append(record)
+    return records
+
+
+def mine_rules(
+    basket_matrix: pd.DataFrame,
+    *,
+    min_support: float = DEFAULT_MIN_SUPPORT,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    min_lift: float = DEFAULT_MIN_LIFT,
+    max_len: int | None = DEFAULT_MAX_LEN,
+) -> pd.DataFrame:
+    """
+    Mine static association rules from a Boolean invoice × product matrix.
+
+    The algorithm is fixed by ``docs/rule_schema.md`` and is implemented in
+    P2. It consumes the matrix built by
+    :func:`src.basket_matrix.build_basket_matrix` — one Boolean row per
+    invoice, one Boolean column per StockCode — runs Apriori and returns
+    support/confidence/lift per rule, sorted by ``lift``, ``confidence``,
+    ``support`` and ``rule_id`` (all descending except the ID).
+
+    Parameters
+    ----------
+    basket_matrix : pandas.DataFrame
+        Boolean basket matrix. The ``InvoiceNo`` index is ignored; column
+        names are the product keys.
+    min_support : float, optional
+        Minimum itemset support, by default :data:`DEFAULT_MIN_SUPPORT`.
+    min_confidence : float, optional
+        Minimum rule confidence, by default :data:`DEFAULT_MIN_CONFIDENCE`.
+    min_lift : float, optional
+        Minimum rule lift, by default :data:`DEFAULT_MIN_LIFT`.
+    max_len : int or None, optional
+        Maximum itemset length, by default :data:`DEFAULT_MAX_LEN`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Exactly :data:`REQUIRED_RULE_COLUMNS`; an empty frame with those
+        columns when no rule passes the thresholds.
+
+    Raises
+    ------
+    ValueError
+        If ``basket_matrix`` is not a DataFrame or a threshold is invalid.
+    NotImplementedError
+        P1 defines the contract only. P2 implements the static Apriori run.
+    """
+    if not isinstance(basket_matrix, pd.DataFrame):
+        raise ValueError("basket_matrix must be a pandas DataFrame")
+
+    validate_thresholds(
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+    )
+
+    raise NotImplementedError(
+        "P1 defines the rule contract only; P2 implements static Apriori mining."
+    )
+
+
+__all__ = [
+    "DEFAULT_MAX_LEN",
+    "DEFAULT_MIN_CONFIDENCE",
+    "DEFAULT_MIN_LIFT",
+    "DEFAULT_MIN_SUPPORT",
+    "REQUIRED_RULE_COLUMNS",
+    "RULE_ID_HEX_LENGTH",
+    "RULE_ID_PREFIX",
+    "RuleRecord",
+    "canonicalize_itemset",
+    "empty_rules_frame",
+    "make_rule_id",
+    "mine_rules",
+    "rules_to_records",
+    "validate_thresholds",
+]
