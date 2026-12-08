@@ -1,7 +1,7 @@
 # Recommender Contract (K1)
 
 **Owner:** Khushi K Kantaria (4JK24CS056)
-**Status:** Proposed — K1; awaiting team approval before K2 starts
+**Status:** K1 approved and merged (PR #6); K2 implemented on `feat/khushi` (PR #10 open, antecedent matching and cart exclusion) — K3–K4 pending
 **Version:** 1.0 (2026-12-05)
 **Code:** `src/recommender.py`
 **Requirement:** REC-01 (`.planning/REQUIREMENTS.md`)
@@ -154,6 +154,12 @@ Because TEA are in your cart, we suggest BISCUITS. Support: 0.100, Confidence: 0
 
 The algorithm below is the contract K2–K4 implement.
 
+**Implementation status:** K2 implements steps 1–3 in `match_rules()`, which
+returns raw `MatchCandidate` records. K3 implements steps 4–7 (duplicate
+resolution, ranking, truncation and explanations) and K4 implements step 8
+(popularity fallback). `recommend()` remains the stable entry point and still
+raises `NotImplementedError` until K3/K4 are complete.
+
 1. **Normalize the cart.** Validate items and remove duplicates in first-seen
    order. An empty cart is valid.
 2. **Match rules.** A rule matches when every item in its `antecedent` is
@@ -265,6 +271,11 @@ fallback is popularity-based, not rule-based).
 - **Mining (Pragathi):** export rules with `frame.to_dict("records")`; then
   `recommend(cart, rules_df.to_dict("records"))` validates them. Do not pass
   the DataFrame itself.
+- **K2 helper (Khushi):** `match_rules(cart, rules)` validates the same inputs
+  and returns raw candidates (one per new consequent product per matching
+  rule). It intentionally does not rank, explain, deduplicate across rules or
+  fall back; K3/K4 build those on top, and the UI/evaluation should call
+  `recommend()` once K3/K4 are complete.
 - **Recommend tab (S5):** call `recommend` with the multiselect cart, the
   active rule set and the train popularity series. Render `product` and
   `explanation`; show a "popular items" note when `fallback_used` is true.
@@ -290,8 +301,20 @@ fallback is popularity-based, not rule-based).
 - [x] Cold-start fallback is specified.
 - [x] Error behaviour is specified and enforced by validation functions.
 
-Implementation of the algorithm is intentionally deferred to K2–K4; the K1
-test suite verifies the contract surface and validation only.
+### 8.1 Acceptance criteria (K2)
+
+- [x] A rule matches only when every antecedent item is in the cart (set
+      semantics; order and duplicate cart items do not matter).
+- [x] Consequent products already in the cart are excluded.
+- [x] A multi-item consequent expands to one candidate per new product.
+- [x] Repeated consequent items within a rule are collapsed.
+- [x] `match_rules()` validates carts and rules with the K1 helpers.
+- [x] Tests cover full-antecedent matching, cart exclusion, empty inputs and
+      hand-off from P2 mined rule records.
+
+K1's test suite verifies the contract surface and validation. K2 implements
+contract steps 1–3 in `match_rules()`; ranking, explanations and the
+popularity fallback remain deferred to K3/K4.
 
 ---
 

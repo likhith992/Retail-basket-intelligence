@@ -1,15 +1,15 @@
 # State: Retail Basket Intelligence
 
-**Last updated:** 2026-12-08  
+**Last updated:** 2026-12-09  
 **Current phase:** Week 2 — Cleaning & Static Rule Mining  
-**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete
+**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete; K1 merged, K2 PR #10 open
 
 ## Phase Progress
 
 | Phase | Weeks | Status | Completed Tasks |
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
-| Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3 |
+| Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | ⬜ Not started | — |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
@@ -33,7 +33,7 @@
 | Code | Status | Notes |
 |------|--------|-------|
 | P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — merged to main (PR #8) |
-| P2 | ✅ Complete | Static Apriori in `mine_rules()` + 23 tests (`tests/test_mining.py`) — implemented locally on `feat/pragathi`, awaiting commit/PR |
+| P2 | ✅ Complete | Static Apriori in `mine_rules()` + 23 tests (`tests/test_mining.py`) — merged to main (PR #9) |
 | P3 | ⬜ Pending | Depends on L6 |
 | P4 | ⬜ Pending | |
 | P5 | ⬜ Pending | |
@@ -44,8 +44,8 @@
 ### Khushi (K1–K8)
 | Code | Status | Notes |
 |------|--------|-------|
-| K1 | ⬜ Pending | |
-| K2 | ⬜ Pending | Depends on P2 |
+| K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
+| K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — PR #10 open, awaiting review |
 | K3 | ⬜ Pending | Depends on P6 |
 | K4 | ⬜ Pending | |
 | K5 | ⬜ Pending | Depends on P7 |
@@ -69,8 +69,7 @@
 
 ## Active PRs
 
-None — P2 changes are in the working tree on `feat/pragathi`, awaiting commit
-and PR after review.
+- PR #10: K2 — Antecedent matching and cart exclusion (`feat/khushi` → `main`) — open, awaiting review
 
 ## Merged PRs
 
@@ -81,12 +80,14 @@ and PR after review.
 - PR #6: K1 — Recommender contract
 - PR #7: PR-PLAN.md — L1–L4 marked complete
 - PR #8: P1 — Rule schema + mlxtend API contract
+- PR #9: P2 — Static Apriori mining
 
 ## Honesty Rule Compliance
 
 - P2 measured on full UCI: 62 rules at `min_support=0.02`, `max_len=3`, 0.8 s
   (19,944 invoices × 3,476 products) — recorded, not yet reported as a result
-- Task codes reflect actual state: L1–L4 and P1–P2 complete, P3–P8 pending
+- Task codes reflect actual state: L1–L4, P1–P2 and K1–K2 complete; K3–K8
+  pending
 - No illustrative results presented as real
 
 ---
