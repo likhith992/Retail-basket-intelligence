@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-08  
 **Current phase:** Week 2 — Cleaning & Static Rule Mining  
-**Overall status:** 🟢 In progress — L1–L4 complete; P1 complete on `feat/pragathi`
+**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete
 
 ## Phase Progress
 
@@ -32,8 +32,8 @@
 ### Pragathi (P1–P8)
 | Code | Status | Notes |
 |------|--------|-------|
-| P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — on `feat/pragathi`, PR pending |
-| P2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
+| P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — merged to main (PR #8) |
+| P2 | ✅ Complete | Static Apriori in `mine_rules()` + 23 tests (`tests/test_mining.py`) — implemented locally on `feat/pragathi`, awaiting commit/PR |
 | P3 | ⬜ Pending | Depends on L6 |
 | P4 | ⬜ Pending | |
 | P5 | ⬜ Pending | |
@@ -69,19 +69,24 @@
 
 ## Active PRs
 
-None yet — P1 is committed on `feat/pragathi`; PR to be opened with P2 (or
-separately) after review.
+None — P2 changes are in the working tree on `feat/pragathi`, awaiting commit
+and PR after review.
 
 ## Merged PRs
 
 - PR #1: L1 — UCI dataset + data_loading module
 - PR #2: L2 — Cleaning pipeline
 - PR #3: L3 — StockCode lookup + basket matrix
+- PR #4: STATE.md — L1–L4 marked complete
+- PR #6: K1 — Recommender contract
+- PR #7: PR-PLAN.md — L1–L4 marked complete
+- PR #8: P1 — Rule schema + mlxtend API contract
 
 ## Honesty Rule Compliance
 
-- No UCI results claimed (P2 not run yet)
-- Task codes reflect actual state: L1–L4 and P1 complete, P2–P8 pending
+- P2 measured on full UCI: 62 rules at `min_support=0.02`, `max_len=3`, 0.8 s
+  (19,944 invoices × 3,476 products) — recorded, not yet reported as a result
+- Task codes reflect actual state: L1–L4 and P1–P2 complete, P3–P8 pending
 - No illustrative results presented as real
 
 ---

@@ -1,14 +1,13 @@
 """
-Association Rule Mining — P1 contract
-=====================================
+Association Rule Mining
+=======================
 
-Contract and shared helpers for static association-rule mining. The rules
-produced here feed the Rules tab (S3), the time-aware comparison (P3–P5), the
+Rule contract, shared helpers and static Apriori mining. The rules produced
+here feed the Rules tab (S3), the time-aware comparison (P3–P5), the
 recommender (K2–K4) and the hit-rate evaluation (K5–K7).
 
-P1 fixes the rule output schema, the rule identity scheme and the mlxtend
-call contract. The static Apriori implementation lands in P2
-(:func:`mine_rules`).
+P1 fixed the rule output schema, the rule identity scheme and the mlxtend
+call contract. P2 implements static Apriori mining in :func:`mine_rules`.
 
 Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
 
@@ -28,6 +27,7 @@ from collections.abc import Iterable as IterableABC
 from typing import Any, Iterable, TypedDict
 
 import pandas as pd
+from mlxtend.frequent_patterns import apriori, association_rules
 
 
 #: Columns every static rule DataFrame must provide, in this order.
@@ -264,7 +264,9 @@ def rules_to_records(rules: pd.DataFrame) -> list[dict[str, Any]]:
     if not isinstance(rules, pd.DataFrame):
         raise ValueError("rules must be a pandas DataFrame (use rules_to_records)")
 
-    missing = [column for column in REQUIRED_RULE_COLUMNS if column not in rules.columns]
+    missing = [
+        column for column in REQUIRED_RULE_COLUMNS if column not in rules.columns
+    ]
     if missing:
         raise ValueError(f"rules is missing required column(s): {', '.join(missing)}")
 
@@ -274,6 +276,28 @@ def rules_to_records(rules: pd.DataFrame) -> list[dict[str, Any]]:
         record["consequent"] = canonicalize_itemset(record["consequent"])
         records.append(record)
     return records
+
+
+def _as_boolean_matrix(basket_matrix: pd.DataFrame) -> pd.DataFrame:
+    """Return ``basket_matrix`` as a Boolean frame or raise ``ValueError``.
+
+    L4 already returns a bool matrix. Non-bool frames are accepted only when
+    every cell is 0 or 1, so a counts matrix is not silently treated as a
+    basket matrix.
+    """
+    if basket_matrix.isna().to_numpy().any():
+        raise ValueError("basket_matrix must not contain missing values")
+
+    if all(pd.api.types.is_bool_dtype(dtype) for dtype in basket_matrix.dtypes):
+        return basket_matrix
+
+    values = set(pd.unique(basket_matrix.to_numpy().ravel()).tolist())
+    if not values.issubset({0, 1}):
+        raise ValueError(
+            "basket_matrix must be Boolean or contain only 0/1 values"
+        )
+
+    return basket_matrix.astype(bool)
 
 
 def mine_rules(
@@ -287,18 +311,18 @@ def mine_rules(
     """
     Mine static association rules from a Boolean invoice × product matrix.
 
-    The algorithm is fixed by ``docs/rule_schema.md`` and is implemented in
-    P2. It consumes the matrix built by
-    :func:`src.basket_matrix.build_basket_matrix` — one Boolean row per
-    invoice, one Boolean column per StockCode — runs Apriori and returns
+    The algorithm is fixed by ``docs/rule_schema.md``. It consumes the matrix
+    built by :func:`src.basket_matrix.build_basket_matrix` — one Boolean row
+    per invoice, one Boolean column per StockCode — runs Apriori and returns
     support/confidence/lift per rule, sorted by ``lift``, ``confidence``,
     ``support`` and ``rule_id`` (all descending except the ID).
 
     Parameters
     ----------
     basket_matrix : pandas.DataFrame
-        Boolean basket matrix. The ``InvoiceNo`` index is ignored; column
-        names are the product keys.
+        Boolean basket matrix (bool or 0/1 values). The ``InvoiceNo`` index is
+        ignored; column names are the product keys. The input is never
+        mutated.
     min_support : float, optional
         Minimum itemset support, by default :data:`DEFAULT_MIN_SUPPORT`.
     min_confidence : float, optional
@@ -317,9 +341,8 @@ def mine_rules(
     Raises
     ------
     ValueError
-        If ``basket_matrix`` is not a DataFrame or a threshold is invalid.
-    NotImplementedError
-        P1 defines the contract only. P2 implements the static Apriori run.
+        If ``basket_matrix`` is not a DataFrame, contains missing or
+        non-binary values, or a threshold is invalid.
     """
     if not isinstance(basket_matrix, pd.DataFrame):
         raise ValueError("basket_matrix must be a pandas DataFrame")
@@ -331,9 +354,56 @@ def mine_rules(
         max_len=max_len,
     )
 
-    raise NotImplementedError(
-        "P1 defines the rule contract only; P2 implements static Apriori mining."
+    if basket_matrix.shape[0] == 0 or basket_matrix.shape[1] == 0:
+        return empty_rules_frame()
+
+    matrix = _as_boolean_matrix(basket_matrix)
+
+    frequent_itemsets = apriori(
+        matrix,
+        min_support=min_support,
+        use_colnames=True,
+        max_len=max_len,
+        low_memory=True,
     )
+    if frequent_itemsets.empty:
+        return empty_rules_frame()
+
+    mined = association_rules(
+        frequent_itemsets,
+        metric="confidence",
+        min_threshold=min_confidence,
+    )
+    if mined.empty:
+        return empty_rules_frame()
+
+    mined = mined[mined["lift"] >= min_lift]
+    if mined.empty:
+        return empty_rules_frame()
+
+    records: list[dict[str, Any]] = []
+    for rule in mined.itertuples(index=False):
+        antecedent = canonicalize_itemset(rule.antecedents)
+        consequent = canonicalize_itemset(rule.consequents)
+        records.append(
+            {
+                "rule_id": make_rule_id(antecedent, consequent),
+                "antecedent": antecedent,
+                "consequent": consequent,
+                "support": float(rule.support),
+                "confidence": float(rule.confidence),
+                "lift": float(rule.lift),
+            }
+        )
+
+    rules = pd.DataFrame.from_records(records, columns=list(REQUIRED_RULE_COLUMNS))
+    rules = rules.drop_duplicates(subset="rule_id", keep="first")
+    rules = rules.sort_values(
+        ["lift", "confidence", "support", "rule_id"],
+        ascending=[False, False, False, True],
+        kind="mergesort",
+    )
+    return rules.loc[:, list(REQUIRED_RULE_COLUMNS)].reset_index(drop=True)
 
 
 __all__ = [

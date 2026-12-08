@@ -1,7 +1,7 @@
 # Rule Output Schema (P1)
 
 **Owner:** Pragathi M Prabhu (4JK24CS082)
-**Status:** Proposed — P1 complete; awaiting team approval before P2–P6 rely on it
+**Status:** Proposed — P1–P2 complete; awaiting team approval before P3–P6 rely on it
 **Version:** 1.0 (2026-12-08)
 **Code:** `src/mining.py`
 **Requirement:** MINING-01 (`.planning/REQUIREMENTS.md`)
@@ -335,7 +335,8 @@ It is not part of P1/P2.
       `make_rule_id`, `empty_rules_frame`, `validate_thresholds`,
       `rules_to_records`; `mine_rules` contract stub in place.
 
-P2 implements `mine_rules()` and adds `tests/test_mining.py`.
+P2 is implemented in `mine_rules()` and covered by `tests/test_mining.py`
+(23 tests, including the fixture above). P3–P8 build on this contract.
 
 ---
 

@@ -53,7 +53,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ✅ Complete — `feat/pragathi` (PR pending) |
-| P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ⬜ Ready — L4 complete, can start |
+| P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ✅ Complete — `feat/pragathi` (local, PR pending) |
 | P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ⬜ Pending |
 | P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ⬜ Pending |
 | P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ⬜ Pending |
@@ -195,7 +195,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 ## Unresolved / Pending
 
 - UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1–L4 complete), src/mining.py contract helpers (P1 complete on `feat/pragathi`)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1–L4 complete), src/mining.py (P1 contract + P2 static Apriori), tests/test_mining.py (P2, 23 tests)
 - Contracts #1–#7 not yet signed off
 - `requirements.txt` consolidated
 - `src/app.py` skeleton exists, not yet integrated with backend
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-08 — L1–L4 complete; P1 (rule schema + mining contract) complete on `feat/pragathi`; P2 next.*
+*Last updated: 2026-12-08 — L1–L4, P1 complete and merged; P2 implemented locally on `feat/pragathi` (commit/PR pending).*
