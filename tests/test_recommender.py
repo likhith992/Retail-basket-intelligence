@@ -1,9 +1,10 @@
 """
-Unit tests for the K1 recommender contract.
+Unit tests for the recommender contract (K1) and antecedent matching (K2).
 
-These tests cover the contract surface only: typed result shapes, validation
-of carts / rules / popularity, and the fixed explanation template. Behaviour
-tests for matching, ranking and fallback arrive with K2, K3 and K4.
+K1 tests cover the contract surface: typed result shapes, validation of carts /
+rules / popularity, and the fixed explanation template. K2 tests cover
+antecedent matching and cart exclusion. Behaviour tests for ranking and
+fallback arrive with K3 and K4.
 """
 
 import math
@@ -15,8 +16,10 @@ from src.recommender import (
     DEFAULT_K,
     EXPLANATION_TEMPLATE,
     REQUIRED_RULE_FIELDS,
+    MatchCandidate,
     RecommendationResult,
     Suggestion,
+    match_rules,
     normalize_cart,
     normalize_rule,
     recommend,
@@ -34,6 +37,26 @@ def make_tea_rule() -> dict:
         "support": 0.10,
         "confidence": 0.50,
         "lift": 2.0,
+    }
+
+
+def make_rule(
+    rule_id: str,
+    antecedent: list[str],
+    consequent: list[str],
+    *,
+    support: float = 0.10,
+    confidence: float = 0.50,
+    lift: float = 2.0,
+) -> dict:
+    """Build a valid rule record for the K2 matching tests."""
+    return {
+        "rule_id": rule_id,
+        "antecedent": list(antecedent),
+        "consequent": list(consequent),
+        "support": support,
+        "confidence": confidence,
+        "lift": lift,
     }
 
 
@@ -277,12 +300,171 @@ def test_validate_popularity_rejects_non_mapping():
 
 
 # ---------------------------------------------------------------------------
+# K2: antecedent matching and cart exclusion
+# ---------------------------------------------------------------------------
+
+
+def test_match_rules_returns_candidate_for_full_single_item_antecedent():
+    candidates = match_rules(["TEA"], [make_tea_rule()])
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate["product"] == "BISCUITS"
+    assert candidate["rule_id"] == "R-TEA-BISCUIT"
+    assert candidate["antecedent"] == ["TEA"]
+    assert candidate["consequent"] == ["BISCUITS"]
+    assert candidate["support"] == pytest.approx(0.10)
+    assert candidate["confidence"] == pytest.approx(0.50)
+    assert candidate["lift"] == pytest.approx(2.0)
+
+
+def test_match_rules_requires_every_antecedent_item():
+    rule = make_rule("R-TEA-MILK-CAKE", ["TEA", "MILK"], ["CAKE"])
+
+    assert match_rules(["TEA"], [rule]) == []
+    assert match_rules(["MILK"], [rule]) == []
+
+    candidates = match_rules(["TEA", "MILK"], [rule])
+    assert [candidate["product"] for candidate in candidates] == ["CAKE"]
+
+
+def test_match_rules_ignores_antecedent_order_and_duplicate_cart_items():
+    rule = make_rule("R-A-B-C", ["A", "B"], ["C"])
+
+    candidates = match_rules(["B", "A", "B"], [rule])
+    assert [candidate["product"] for candidate in candidates] == ["C"]
+
+
+def test_match_rules_excludes_cart_items_from_consequent():
+    rule = make_rule("R-TEA-BISCUIT-CAKE", ["TEA"], ["BISCUITS", "CAKE"])
+
+    candidates = match_rules(["TEA", "CAKE"], [rule])
+
+    assert [candidate["product"] for candidate in candidates] == ["BISCUITS"]
+    assert candidates[0]["consequent"] == ["BISCUITS", "CAKE"]
+
+
+def test_match_rules_returns_no_candidate_when_every_consequent_is_in_cart():
+    assert match_rules(["TEA", "BISCUITS"], [make_tea_rule()]) == []
+
+
+def test_match_rules_returns_no_candidate_for_empty_cart():
+    assert match_rules([], [make_tea_rule()]) == []
+
+
+def test_match_rules_returns_no_candidate_for_empty_rules():
+    assert match_rules(["TEA"], []) == []
+
+
+def test_match_rules_expands_multi_item_consequent():
+    rule = make_rule("R-TEA-BISCUIT-CAKE", ["TEA"], ["BISCUITS", "CAKE"])
+
+    candidates = match_rules(["TEA"], [rule])
+
+    assert [candidate["product"] for candidate in candidates] == [
+        "BISCUITS",
+        "CAKE",
+    ]
+
+
+def test_match_rules_collapses_repeated_consequent_items():
+    rule = make_rule("R-TEA-DUPLICATE", ["TEA"], ["BISCUITS", "BISCUITS"])
+
+    candidates = match_rules(["TEA"], [rule])
+
+    assert [candidate["product"] for candidate in candidates] == ["BISCUITS"]
+
+
+def test_match_rules_keeps_candidates_from_every_matching_rule():
+    biscuit_rule = make_rule("R-TEA-BISCUIT", ["TEA"], ["BISCUITS"])
+    cake_rule = make_rule("R-TEA-CAKE", ["TEA"], ["CAKE"])
+
+    candidates = match_rules(["TEA"], [biscuit_rule, cake_rule])
+
+    assert [candidate["product"] for candidate in candidates] == [
+        "BISCUITS",
+        "CAKE",
+    ]
+    assert [candidate["rule_id"] for candidate in candidates] == [
+        "R-TEA-BISCUIT",
+        "R-TEA-CAKE",
+    ]
+
+
+def test_match_rules_returns_raw_candidates_without_rank_or_explanation():
+    candidates = match_rules(["TEA"], [make_tea_rule()])
+
+    assert set(candidates[0]) == set(MatchCandidate.__required_keys__)
+    assert "rank" not in candidates[0]
+    assert "explanation" not in candidates[0]
+
+
+def test_match_rules_does_not_mutate_rules():
+    rule = make_tea_rule()
+    original = {
+        key: list(value) if isinstance(value, list) else value
+        for key, value in rule.items()
+    }
+
+    match_rules(["TEA"], [rule])
+
+    assert rule == original
+
+
+def test_match_rules_validates_cart():
+    with pytest.raises(ValueError, match="cart_items"):
+        match_rules("TEA", [make_tea_rule()])
+
+
+def test_match_rules_validates_rules():
+    bad = make_tea_rule()
+    del bad["support"]
+
+    with pytest.raises(ValueError, match="support"):
+        match_rules(["TEA"], [bad])
+
+
+def test_match_rules_accepts_p2_rule_records():
+    import pandas as pd
+
+    from src.mining import mine_rules, rules_to_records
+
+    rows = [
+        {"TEA": True, "BISCUITS": True},
+        {"TEA": True, "BISCUITS": True},
+        {"TEA": True, "BISCUITS": False},
+        {"TEA": True, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": True},
+        {"TEA": False, "BISCUITS": True},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+    ]
+    baskets = pd.DataFrame(
+        rows,
+        index=[f"INV{index:02d}" for index in range(1, len(rows) + 1)],
+    )
+
+    rules = mine_rules(
+        baskets,
+        min_support=0.20,
+        min_confidence=0.50,
+        min_lift=1.0,
+    )
+    candidates = match_rules(["TEA"], rules_to_records(rules))
+
+    assert [candidate["product"] for candidate in candidates] == ["BISCUITS"]
+    assert candidates[0]["rule_id"].startswith("R-")
+
+
+# ---------------------------------------------------------------------------
 # recommend() interface
 # ---------------------------------------------------------------------------
 
 
-def test_recommend_is_deferred_to_k2_k3_k4():
-    with pytest.raises(NotImplementedError, match="K2"):
+def test_recommend_is_deferred_to_k3_k4():
+    with pytest.raises(NotImplementedError, match="K3"):
         recommend(["TEA"], [make_tea_rule()])
 
 

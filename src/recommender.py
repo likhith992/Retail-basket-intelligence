@@ -9,7 +9,7 @@ K1 defines *what* goes in and *what* comes out, and fixes the cart-matching,
 ranking, explanation and fallback rules. The implementation of those rules
 lands in later work packages:
 
-- K2: antecedent matching and cart exclusion
+- K2: antecedent matching and cart exclusion (implemented in ``match_rules``)
 - K3: ranking by lift/confidence and the explanation sentence
 - K4: popularity fallback for cold start
 
@@ -74,6 +74,25 @@ class RecommendationResult(TypedDict):
     suggestions: list[Suggestion]
     fallback_used: bool
     explanation_template: str
+
+
+class MatchCandidate(TypedDict):
+    """
+    One raw product candidate produced by a matching rule (K2).
+
+    This is the intermediate form consumed by K3 ranking. Unlike
+    :class:`Suggestion`, it has no ``rank`` or ``explanation`` yet, and the
+    same product may appear once per matching rule; K3 resolves those
+    duplicates before returning the final suggestions.
+    """
+
+    product: str
+    rule_id: str
+    antecedent: list[str]
+    consequent: list[str]
+    support: float
+    confidence: float
+    lift: float
 
 
 def _as_non_empty_str(value: Any, field: str) -> str:
@@ -270,6 +289,106 @@ def validate_popularity(popularity: Mapping[str, float] | None) -> dict[str, flo
     return validated
 
 
+def _validate_k(k: int) -> None:
+    """Raise ``ValueError`` unless ``k`` is a positive integer (not a bool)."""
+    if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+        raise ValueError("k must be a positive integer")
+
+
+def _match_normalized(
+    cart: list[str],
+    rules: list[dict[str, Any]],
+) -> list[MatchCandidate]:
+    """
+    Match already-validated rules against an already-normalized cart.
+
+    A rule matches only when **every** antecedent item is in the cart (set
+    semantics). Each consequent product not already in the cart becomes one
+    candidate; repeated consequent entries within a rule are collapsed, while
+    the same product from different rules is kept for K3 to resolve.
+
+    Parameters
+    ----------
+    cart : list[str]
+        Output of :func:`normalize_cart`.
+    rules : list[dict[str, Any]]
+        Output of :func:`validate_rules`.
+
+    Returns
+    -------
+    list[MatchCandidate]
+        Candidates in rule input order, then consequent order. Empty when no
+        rule matches or every consequent product is already in the cart.
+    """
+    cart_set = set(cart)
+    candidates: list[MatchCandidate] = []
+
+    for rule in rules:
+        if not set(rule["antecedent"]).issubset(cart_set):
+            continue
+
+        seen_products: set[str] = set()
+        for product in rule["consequent"]:
+            if product in cart_set or product in seen_products:
+                continue
+            seen_products.add(product)
+            candidates.append(
+                {
+                    "product": product,
+                    "rule_id": rule["rule_id"],
+                    "antecedent": list(rule["antecedent"]),
+                    "consequent": list(rule["consequent"]),
+                    "support": rule["support"],
+                    "confidence": rule["confidence"],
+                    "lift": rule["lift"],
+                }
+            )
+
+    return candidates
+
+
+def match_rules(
+    cart_items: Sequence[str],
+    rules: Iterable[Mapping[str, Any]],
+) -> list[MatchCandidate]:
+    """
+    Return raw candidates from rules whose full antecedent is in the cart.
+
+    This is the K2 implementation of contract steps 1–3
+    (``docs/recommender_contract.md`` §4):
+
+    1. Validate and normalize the cart (duplicates removed, empty allowed).
+    2. Keep a rule only when every ``antecedent`` item is in the cart.
+    3. Expand each matching rule's ``consequent`` into candidates, skipping
+       products already in the cart.
+
+    It deliberately does **not** rank, explain, resolve duplicate products
+    across rules, truncate to ``k`` or apply the popularity fallback. Those
+    are K3 and K4 work, so ``recommend()`` remains the stable end-to-end
+    entry point.
+
+    Parameters
+    ----------
+    cart_items : Sequence[str]
+        StockCodes in the user's cart.
+    rules : Iterable[Mapping[str, Any]]
+        Association rules from the mining module (record form).
+
+    Returns
+    -------
+    list[MatchCandidate]
+        One candidate per new consequent product per matching rule.
+
+    Raises
+    ------
+    ValueError
+        If the cart or any rule violates the K1 contract.
+    """
+    cart = normalize_cart(cart_items)
+    normalized_rules = validate_rules(rules)
+    return _match_normalized(cart, normalized_rules)
+
+
 def recommend(
     cart_items: Sequence[str],
     rules: Iterable[Mapping[str, Any]],
@@ -281,7 +400,9 @@ def recommend(
 
     This is the stable entry point consumed by the Streamlit Recommend tab
     and by the K5–K7 evaluation code. K1 validates every argument and fixes
-    the behaviour below; K2/K3/K4 implement it.
+    the behaviour below; K2 implements the matching/exclusion steps, while
+    K3 and K4 still need to rank, explain and fall back before a result can
+    be returned.
 
     Algorithm (fixed by ``docs/recommender_contract.md``)
     ------------------------------------------------------
@@ -322,29 +443,33 @@ def recommend(
         If any argument violates the contract (bad cart item, malformed
         rule, ``k <= 0``, invalid popularity score).
     NotImplementedError
-        K1 defines the contract only. K2 implements matching, K3 ranking
-        and explanations, and K4 the popularity fallback.
+        K2 implements antecedent matching and cart exclusion; K3 still adds
+        ranking and explanations, and K4 the popularity fallback.
     """
-    normalize_cart(cart_items)
-    validate_rules(rules)
+    cart = normalize_cart(cart_items)
+    normalized_rules = validate_rules(rules)
     validate_popularity(popularity)
+    _validate_k(k)
 
-    if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
-        raise ValueError("k must be a positive integer")
+    # K2 runs the match now so the matching path is exercised end to end.
+    # K3/K4 must still rank, explain and fall back before a result can be
+    # returned without breaking the output contract.
+    _match_normalized(cart, normalized_rules)
 
     raise NotImplementedError(
-        "K1 defines the recommender contract only; "
-        "K2 implements antecedent matching, K3 ranking and explanations, "
-        "K4 the popularity fallback."
+        "K2 implements antecedent matching and cart exclusion; "
+        "K3 adds ranking and explanations, K4 the popularity fallback."
     )
 
 
 __all__ = [
     "DEFAULT_K",
     "EXPLANATION_TEMPLATE",
+    "MatchCandidate",
     "REQUIRED_RULE_FIELDS",
     "RecommendationResult",
     "Suggestion",
+    "match_rules",
     "normalize_cart",
     "normalize_rule",
     "recommend",
