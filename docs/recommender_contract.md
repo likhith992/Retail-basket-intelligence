@@ -1,7 +1,7 @@
 # Recommender Contract (K1)
 
 **Owner:** Khushi K Kantaria (4JK24CS056)
-**Status:** K1 approved and merged (PR #6); K2 implemented on `feat/khushi` (antecedent matching and cart exclusion) — K3–K4 pending
+**Status:** K1 approved and merged (PR #6); K2 implemented on `feat/khushi` (PR #10 open, antecedent matching and cart exclusion) — K3–K4 pending
 **Version:** 1.0 (2026-12-05)
 **Code:** `src/recommender.py`
 **Requirement:** REC-01 (`.planning/REQUIREMENTS.md`)

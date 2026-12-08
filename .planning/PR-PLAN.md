@@ -73,7 +73,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | K1 | Design recommender contract: cart items input → ranked suggestions + plain-language explanation text | `src/recommender.py`, `docs/recommender_contract.md` | Input/output contract defined; cart matching logic specified | — | ✅ Complete — merged to main (PR #6) |
-| K2 | Implement antecedent matching: find rules whose full antecedent is in cart; exclude products already in cart | `src/recommender.py`, `tests/test_recommender.py` | Antecedent fully present in cart triggers match; cart items excluded from suggestions | P2 | ✅ Complete — `feat/khushi` (local, PR pending) |
+| K2 | Implement antecedent matching: find rules whose full antecedent is in cart; exclude products already in cart | `src/recommender.py`, `tests/test_recommender.py` | Antecedent fully present in cart triggers match; cart items excluded from suggestions | P2 | ✅ Complete — `feat/khushi` (PR #10 open, awaiting review) |
 | K3 | Rank candidates by lift or confidence; generate explanation sentence per suggestion | `src/recommender.py` | Suggestions ranked; explanation sentence built from real rule metrics | P6 | ⬜ Pending |
 | K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ⬜ Pending |
 | K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ⬜ Pending |
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 — L1–L4 and P1–P2 complete and merged; K1 merged (PR #6); K2 implemented locally on `feat/khushi` (commit/PR pending).*
+*Last updated: 2026-12-09 — L1–L4 and P1–P2 complete and merged; K1 merged (PR #6); K2 complete on `feat/khushi` (PR #10 open, awaiting review).*

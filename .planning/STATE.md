@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 2 — Cleaning & Static Rule Mining  
-**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete; K1 merged, K2 implemented on `feat/khushi`
+**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete; K1 merged, K2 PR #10 open
 
 ## Phase Progress
 
@@ -45,7 +45,7 @@
 | Code | Status | Notes |
 |------|--------|-------|
 | K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
-| K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — implemented locally on `feat/khushi`, awaiting commit/PR |
+| K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — PR #10 open, awaiting review |
 | K3 | ⬜ Pending | Depends on P6 |
 | K4 | ⬜ Pending | |
 | K5 | ⬜ Pending | Depends on P7 |
@@ -69,8 +69,7 @@
 
 ## Active PRs
 
-None — K2 changes are in the working tree on `feat/khushi`, awaiting commit
-and PR after review.
+- PR #10: K2 — Antecedent matching and cart exclusion (`feat/khushi` → `main`) — open, awaiting review
 
 ## Merged PRs
 
