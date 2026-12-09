@@ -36,7 +36,7 @@ Six capabilities belong to the first delivery (6-week mini project).
     5. Unit tests pass on Tea→Biscuits fixture (support=0.10, confidence=0.50, lift=2.0)
     6. FP-Growth available as optional comparison with runtime documented
 
-- [ ] **MINING-02**: Time-aware rule comparison
+- [x] **MINING-02**: Time-aware rule comparison
   - Acceptance Criteria:
     1. Splits date range into equal-length windows (e.g., monthly)
     2. Enforces minimum basket count per window; flags or skips undersized windows
@@ -89,7 +89,7 @@ None — all six requirements are active for the 6-week delivery.
 | DATA-01 | Week 1 | ⬜ Pending |
 | DATA-02 | Week 2 | ⬜ Pending |
 | MINING-01 | Week 2 | ✅ Complete — P2 merged; P6 FP-Growth in PR #19 |
-| MINING-02 | Week 3 | 🟡 In progress — P3–P6 done; P7 cache pending |
+| MINING-02 | Week 3 | ✅ Complete locally — P3–P7 done; P6 PR #19 open, P7 uncommitted |
 | REC-01 | Week 4 | ⬜ Pending |
 | EVAL-01 | Week 4 | ⬜ Pending |
 
@@ -101,4 +101,4 @@ None — all six requirements are active for the 6-week delivery.
 ---
 
 *Requirements defined: 2026-11-XX*
-*Last updated: 2026-12-09 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending.*
+*Last updated: 2026-12-09 — MINING-02 complete locally (P3–P7; P6 in PR #19, P7 uncommitted).*

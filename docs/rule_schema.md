@@ -317,8 +317,11 @@ and recorded the runtime comparison in `docs/fp_growth_comparison.md`.
   columns. The six static columns stay in place.
 - **Evaluation (K5–K7):** filter the rule frame to the training window *before*
   converting to records; never mine on test-period data.
-- **Precomputed store (P7):** serialize the DataFrame (or its records) plus
-  the thresholds used. Rule IDs make the store diffable and stable.
+- **Precomputed store (P7):** `data/precomputed_rules.json` holds the window
+  table, long per-window rules and matched/labelled rules plus the thresholds
+  used. Load it with `src.time_compare.load_precomputed_store()` or the cached
+  app wrapper `src.app.load_precomputed_rules_for_ui()`; see
+  `docs/precomputed_store.md`. Rule IDs keep the store diffable and stable.
 
 ---
 
