@@ -58,7 +58,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py`, `tests/test_time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ✅ Complete — merged (PR #16); window `min_support=0.025` |
 | P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py`, `tests/test_time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ✅ Complete — merged (PR #18) |
 | P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `src/time_compare.py`, `tests/test_mining.py`, `tests/test_time_compare.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ✅ Complete — merged via PR #19; Apriori remains default |
-| P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json`, `src/app.py`, `tests/test_time_compare.py`, `tests/test_app.py`, `docs/precomputed_store.md` | Precomputed rules loadable via cache; app-side cached loader replaces live mining | P6 | 🟡 In PR #31 — awaiting review |
+| P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json`, `src/app.py`, `tests/test_time_compare.py`, `tests/test_app.py`, `docs/precomputed_store.md` | Precomputed rules loadable via cache; app-side cached loader replaces live mining | P6 | ✅ Complete — merged via PR #31 |
 | P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ⬜ Pending |
 
 **Cross-cutting responsibilities (Pragathi):**
@@ -73,13 +73,13 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | K1 | Design recommender contract: cart items input → ranked suggestions + plain-language explanation text | `src/recommender.py`, `docs/recommender_contract.md` | Input/output contract defined; cart matching logic specified | — | ✅ Complete — merged to main (PR #6) |
-| K2 | Implement antecedent matching: find rules whose full antecedent is in cart; exclude products already in cart | `src/recommender.py`, `tests/test_recommender.py` | Antecedent fully present in cart triggers match; cart items excluded from suggestions | P2 | ✅ Complete — `feat/khushi` (PR #10 open, awaiting review) |
+| K2 | Implement antecedent matching: find rules whose full antecedent is in cart; exclude products already in cart | `src/recommender.py`, `tests/test_recommender.py` | Antecedent fully present in cart triggers match; cart items excluded from suggestions | P2 | ✅ Complete — merged via PR #10 |
 | K3 | Rank candidates by lift or confidence; generate explanation sentence per suggestion | `src/recommender.py`, `tests/test_recommender.py` | Suggestions ranked; explanation sentence built from real rule metrics | P6 | ✅ Complete — merged via PR #23 |
-| K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py`, `tests/test_recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ✅ Complete — `feat/khushi` (PR #24 open, awaiting review); neutral non-rule Suggestion fields documented in contract §3.4 |
-| K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ✅ Complete — `feat/khushi` (PR #25 open, awaiting review); uses P2/P3 on main (P7 cache not required for core split) |
-| K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py`, `tests/test_evaluation.py` | Hit rate @ K computed correctly | K5 | ✅ Complete — `feat/khushi` (PR pending review); leave-one-out per eligible basket |
-| K7 | Compare hit rate @ K vs most-popular-products baseline | `src/evaluation.py`, `tests/test_evaluation.py` | Baseline comparison computed; results documented (illustrative only unless computed) | K6 | ✅ Complete — `feat/khushi` (PR pending review); `evaluate()` returns both rates |
-| K8 | Unit-test recommender logic with rule fixtures | `tests/test_recommender.py` | All recommender unit tests pass | K4 | ✅ Complete — `feat/khushi` (PR pending review); 138 recommender tests pass |
+| K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py`, `tests/test_recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ✅ Complete — merged via PR #24; neutral non-rule Suggestion fields documented in contract §3.4 |
+| K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ✅ Complete — merged via PR #27; uses P2/P3 on main (P7 cache not required for core split) |
+| K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py`, `tests/test_evaluation.py` | Hit rate @ K computed correctly | K5 | ✅ Complete — merged via PR #30; leave-one-out per eligible basket |
+| K7 | Compare hit rate @ K vs most-popular-products baseline | `src/evaluation.py`, `tests/test_evaluation.py` | Baseline comparison computed; results documented (illustrative only unless computed) | K6 | ✅ Complete — merged via PR #32; `evaluate()` returns both rates |
+| K8 | Unit-test recommender logic with rule fixtures | `tests/test_recommender.py` | All recommender unit tests pass | K4 | ✅ Complete — merged via PR #34; 138 recommender tests pass |
 
 **Cross-cutting responsibilities (Khushi):**
 - Owns cart recommender and hit-rate evaluation
@@ -92,12 +92,12 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
-| S1 | Scaffold Streamlit project; basic app layout; file uploader; sidebar for mining thresholds | `src/app.py`, `streamlit_app.py` | App runs locally; uploader accepts CSV/Excel; sidebar sliders functional | L1 | ✅ Complete — `feat/sba` (local, PR pending): uploader + column-mapping shell + thresholds aligned to `mining.py` defaults; `tests/test_app.py` passing |
+| S1 | Scaffold Streamlit project; basic app layout; file uploader; sidebar for mining thresholds | `src/app.py`, `streamlit_app.py` | App runs locally; uploader accepts CSV/Excel; sidebar sliders functional | L1 | ✅ Complete — merged via PR #13; uploader + column-mapping shell + thresholds aligned to `mining.py` defaults; `tests/test_app.py` passing |
 | S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ✅ Complete — `feat/sba`: KPIs + 3 Plotly charts from cached `clean_data()` output; helpers `top_products`/`basket_sizes`/`sales_over_time` tested in `tests/test_app.py` |
 | S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ✅ Complete — `feat/sba`: Mine-rules button (basket matrix + `mine_rules`, cached), display table via `format_rules_for_display`, StockCode stringification for Excel-sourced codes; `tests/test_app.py` |
-| S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 (waived — see note) | ✅ Complete — `feat/sba`: built on merged P3–P5 outputs in `src/time_compare.py`; P6 (FP-Growth comparison in `src/mining.py`) is not an input to this tab and remains pending with Pragathi. Windows table + lifecycle metrics/chart + filtered labeled-rules table; reproduces P5 UCI counts at defaults |
-| S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ✅ Complete — `feat/sba`: cart multiselect + top-K over cached cleaned/mined session data via Khushi's `recommend()` (rules_to_records + basket-count popularity); rule explanations verbatim, fallback flagged with `—` metrics; `tests/test_app.py` |
-| S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ✅ Complete — `feat/sba`: cached `build_holdout` (train-only mining, Apriori/FP-Growth selector) + Khushi's `evaluate()`; metrics, grouped chart, per-case details; measured on bundled UCI (3.1% vs 1.7% @ K=5, ~10 min full run disclosed in tab); `tests/test_app.py` |
+| S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 (waived — see note) | ✅ Complete — `feat/sba`: built on merged P3–P5 outputs in `src/time_compare.py`; P6 (FP-Growth comparison in `src/mining.py`) merged via PR #19. Windows table + lifecycle metrics/chart + filtered labeled-rules table; reproduces P5 UCI counts at defaults |
+| S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ✅ Complete — merged via PR #25; cart multiselect + top-K over cached cleaned/mined session data via Khushi's `recommend()` (rules_to_records + basket-count popularity); rule explanations verbatim, fallback flagged with `—` metrics; `tests/test_app.py` |
+| S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ✅ Complete — merged via PR #35; cached `build_holdout` (train-only mining, Apriori/FP-Growth selector) + Khushi's `evaluate()`; metrics, grouped chart, per-case details; measured on bundled UCI (3.1% vs 1.7% @ K=5, ~10 min full run disclosed in tab); `tests/test_app.py` |
 | S7 | Connect all 5 tabs; add caching; lazy-load on "Mine" click | `src/app.py`, `src/utils.py` | All tabs connected; caching active; app runs without crashing | L8 + P8 + K7 | ⬜ Pending |
 | S8 | Dashboard polish; `session_state` for UI state; final UI review | `src/app.py` | UI polished; state preserved across interactions | S7 | ⬜ Pending |
 | S9 | Finalize written report and PPT slides; rehearse live demo | `docs/report.md`, `docs/slides.pptx` | Report and slides complete; demo rehearsed; honesty rule applied | All tasks complete | ⬜ Pending |
@@ -194,15 +194,10 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 
 ## Unresolved / Pending
 
-- UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2; P6 FP-Growth), tests/test_mining.py (P2, P6), src/recommender.py (K1-K4), tests/test_recommender.py (K1-K4), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3/P4/P5 merged; P6 local), docs/fp_growth_comparison.md (P6)
-- Contracts #1–#7 not yet signed off
+- Report and slides not started (S9, S10 pending)
 - `requirements.txt` consolidated
-- `src/app.py` skeleton exists, not yet integrated with backend
 - Team member GitHub usernames added as collaborators
 - No branch protection rules configured on `main`
-- Report and slides not started (S9, S10 pending)
-- L5–L8 pending (L5 depends on Pragathi's P2)
 
 ---
 
@@ -225,4 +220,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-10 — L1–L8, P1–P6, K1–K8, S1–S6 complete/merged (through PR #34; S6 PR pending); P7 in open PR #31; P8, S7–S10 next.*
+*Last updated: 2026-12-10 — L1–L8, P1–P7, K1–K8, S1–S6 complete/merged (through PR #35); P8, S7–S10 next.*
