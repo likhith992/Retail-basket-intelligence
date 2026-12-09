@@ -28,11 +28,16 @@ This document reports the data quality results of cleaning the UCI Online Retail
 | Unique StockCodes in cleaned data | 3,922 |
 | Products passing frequency filter (≥5 baskets) | 3,476 |
 | Products filtered out (rare, <5 baskets) | 446 |
-| StockCodes with conflicting descriptions | 459 |
+| StockCodes with conflicting descriptions | 220 |
 
 ### StockCode Conflicts
 
-Some StockCodes map to multiple different Descriptions. These are logged in the cleaning report and can be inspected in `src/basket_matrix.py` via `build_stockcode_lookup()`. The most common conflicting StockCodes are resolved by selecting the most frequent Description.
+Some StockCodes map to multiple different Descriptions. These are logged in the cleaning report and can be inspected in `src/basket_matrix.py` via `build_stockcode_lookup()`.
+
+- **220** unique StockCodes map to more than one Description (conflicting StockCodes).
+- **459** total StockCode→Description entries are involved in those conflicts.
+
+The most common conflicting StockCodes are resolved by selecting the most frequent Description.
 
 ## Basket Matrix Summary
 
