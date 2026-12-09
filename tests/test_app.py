@@ -15,6 +15,7 @@ import pytest
 APP_PATH = str(Path(__file__).resolve().parent.parent / "src" / "app.py")
 
 from src.app import (
+    format_rules_for_display,
     DISPLAY_LABELED_COLUMNS,
     DISPLAY_RULE_COLUMNS,
     LIFECYCLE_ORDER,
@@ -26,15 +27,19 @@ from src.app import (
     build_label_map,
     date_bounds,
     format_labeled_rules_for_display,
-    format_rules_for_display,
     lifecycle_chart,
     lifecycle_counts,
+    load_precomputed_rules_for_ui,
     mine_rules_for_ui,
+    precomputed_rules_available,
     read_transaction_file,
     run_time_comparison,
     sales_over_time,
     sales_over_time_chart,
     suggest_mapping,
+    top_products,
+    top_products_chart,
+    validate_mapping,
     top_products,
     top_products_chart,
     validate_mapping,
@@ -616,3 +621,24 @@ def test_app_time_compare_tab_after_mapping():
     }
     assert at.session_state["tc_info"]["included_windows"] == 2
     assert {"Stable", "Emerging", "Fading", "Seasonal"} <= {m.label for m in at.metric}
+
+def test_app_precomputed_store_loads_without_mining(monkeypatch, tmp_path):
+    assert precomputed_rules_available()
+    assert not precomputed_rules_available(tmp_path / "missing.json")
+
+    def fail_mining(*args, **kwargs):
+        raise AssertionError("the Time Compare UI must load the P7 cache")
+
+    monkeypatch.setattr("src.time_compare.mine_window_rules", fail_mining)
+
+    store = load_precomputed_rules_for_ui()
+    assert len(store.windows) == 12
+    assert len(store.per_window_rules) == 2_046
+    assert len(store.matched_rules) == 1_286
+    assert store.metadata["schema_version"] == 1
+    assert set(store.matched_rules["lifecycle"]) <= {
+        "stable",
+        "emerging",
+        "fading",
+        "seasonal",
+    }
