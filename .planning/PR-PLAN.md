@@ -55,10 +55,10 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ✅ Complete — PR #8 merged |
 | P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ✅ Complete — PR #9 merged |
 | P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ✅ Complete — merged (PR #14) |
-| P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py`, `tests/test_time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ✅ Complete — PR #16 open, awaiting review; window `min_support=0.025` |
-| P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py`, `tests/test_time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ✅ Complete — `feat/pragathi` (local, PR pending) |
-| P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ⬜ Ready — P5 complete, can start |
-| P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json` | Precomputed rules loadable via cache; app loads precomputed rules instead of mining live | P6 | ⬜ Pending |
+| P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py`, `tests/test_time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ✅ Complete — merged (PR #16); window `min_support=0.025` |
+| P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py`, `tests/test_time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ✅ Complete — merged (PR #18) |
+| P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `src/time_compare.py`, `tests/test_mining.py`, `tests/test_time_compare.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ✅ Complete — PR #19 open, awaiting review; Apriori remains default |
+| P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json` | Precomputed rules loadable via cache; app loads precomputed rules instead of mining live | P6 | ⬜ Ready — P6 complete, can start |
 | P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ⬜ Pending |
 
 **Cross-cutting responsibilities (Pragathi):**
@@ -195,7 +195,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 ## Unresolved / Pending
 
 - UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2), tests/test_mining.py (P2), src/recommender.py (K1-K2), tests/test_recommender.py (K1-K2), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3 merged; P4 PR #16; P5 local)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2; P6 FP-Growth), tests/test_mining.py (P2, P6), src/recommender.py (K1-K2), tests/test_recommender.py (K1-K2), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3/P4/P5 merged; P6 local), docs/fp_growth_comparison.md (P6)
 - Contracts #1–#7 not yet signed off
 - `requirements.txt` consolidated
 - `src/app.py` skeleton exists, not yet integrated with backend
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 — L1–L6, P1–P5, K1–K2, S1–S4 complete and merged (PRs #8–#18); L7 + P6 ready (P6 is the critical path for K3); S4 started without P6 by team decision (FP-Growth comparison not required for the lifecycle tab).*
+*Last updated: 2026-12-09 — L1–L6, P1–P5, K1–K2, S1–S4 complete/merged (PRs #8–#18, #20–#21); L7 code merged via PR #21; P6 FP-Growth comparison is in PR #19; P7 next.*

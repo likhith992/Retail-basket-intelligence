@@ -2,18 +2,20 @@
 Association Rule Mining
 =======================
 
-Rule contract, shared helpers and static Apriori mining. The rules produced
+Rule contract, shared helpers and frequent-itemset mining. The rules produced
 here feed the Rules tab (S3), the time-aware comparison (P3–P5), the
 recommender (K2–K4) and the hit-rate evaluation (K5–K7).
 
 P1 fixed the rule output schema, the rule identity scheme and the mlxtend
 call contract. P2 implements static Apriori mining in :func:`mine_rules`.
+P6 adds optional FP-Growth mining through the same contract.
 
 Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
 
 References
 ----------
 - Full schema and mlxtend API study: ``docs/rule_schema.md``
+- FP-Growth benchmark: ``docs/fp_growth_comparison.md``
 - Planning contract stub: ``.planning/contracts/rule_schema.md``
 - Consumer contract: ``docs/recommender_contract.md``
 - Requirement: MINING-01 in ``.planning/REQUIREMENTS.md``
@@ -27,7 +29,7 @@ from collections.abc import Iterable as IterableABC
 from typing import Any, Iterable, TypedDict
 
 import pandas as pd
-from mlxtend.frequent_patterns import apriori, association_rules
+from mlxtend.frequent_patterns import apriori, association_rules, fpgrowth
 
 
 #: Columns every static rule DataFrame must provide, in this order.
@@ -47,6 +49,9 @@ DEFAULT_MIN_SUPPORT: float = 0.02
 DEFAULT_MIN_CONFIDENCE: float = 0.5
 DEFAULT_MIN_LIFT: float = 1.0
 DEFAULT_MAX_LEN: int | None = 3
+
+#: Frequent-itemset miners accepted by :func:`mine_rules`.
+MINING_ALGORITHMS: tuple[str, ...] = ("apriori", "fpgrowth")
 
 #: Rule IDs are direction-sensitive hashes of the canonical rule text.
 RULE_ID_PREFIX: str = "R-"
@@ -307,13 +312,16 @@ def mine_rules(
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
     min_lift: float = DEFAULT_MIN_LIFT,
     max_len: int | None = DEFAULT_MAX_LEN,
+    algorithm: str = "apriori",
 ) -> pd.DataFrame:
     """
-    Mine static association rules from a Boolean invoice × product matrix.
+    Mine association rules from a Boolean invoice × product matrix.
 
-    The algorithm is fixed by ``docs/rule_schema.md``. It consumes the matrix
-    built by :func:`src.basket_matrix.build_basket_matrix` — one Boolean row
-    per invoice, one Boolean column per StockCode — runs Apriori and returns
+    The output contract is fixed by ``docs/rule_schema.md``. The function
+    consumes the matrix built by
+    :func:`src.basket_matrix.build_basket_matrix` — one Boolean row per
+    invoice, one Boolean column per StockCode — generates frequent itemsets
+    with Apriori (default) or FP-Growth, and returns
     support/confidence/lift per rule, sorted by ``lift``, ``confidence``,
     ``support`` and ``rule_id`` (all descending except the ID).
 
@@ -331,6 +339,10 @@ def mine_rules(
         Minimum rule lift, by default :data:`DEFAULT_MIN_LIFT`.
     max_len : int or None, optional
         Maximum itemset length, by default :data:`DEFAULT_MAX_LEN`.
+    algorithm : {"apriori", "fpgrowth"}, optional
+        Frequent-itemset miner, by default ``"apriori"``. FP-Growth is the
+        optional P6 comparison path; both algorithms produce the same rule
+        contract for the same thresholds.
 
     Returns
     -------
@@ -342,10 +354,14 @@ def mine_rules(
     ------
     ValueError
         If ``basket_matrix`` is not a DataFrame, contains missing or
-        non-binary values, or a threshold is invalid.
+        non-binary values, a threshold is invalid, or ``algorithm`` is not
+        one of :data:`MINING_ALGORITHMS`.
     """
     if not isinstance(basket_matrix, pd.DataFrame):
         raise ValueError("basket_matrix must be a pandas DataFrame")
+
+    if not isinstance(algorithm, str) or algorithm not in MINING_ALGORITHMS:
+        raise ValueError("algorithm must be 'apriori' or 'fpgrowth'")
 
     validate_thresholds(
         min_support=min_support,
@@ -359,13 +375,21 @@ def mine_rules(
 
     matrix = _as_boolean_matrix(basket_matrix)
 
-    frequent_itemsets = apriori(
-        matrix,
-        min_support=min_support,
-        use_colnames=True,
-        max_len=max_len,
-        low_memory=True,
-    )
+    if algorithm == "apriori":
+        frequent_itemsets = apriori(
+            matrix,
+            min_support=min_support,
+            use_colnames=True,
+            max_len=max_len,
+            low_memory=True,
+        )
+    else:
+        frequent_itemsets = fpgrowth(
+            matrix,
+            min_support=min_support,
+            use_colnames=True,
+            max_len=max_len,
+        )
     if frequent_itemsets.empty:
         return empty_rules_frame()
 
@@ -406,11 +430,41 @@ def mine_rules(
     return rules.loc[:, list(REQUIRED_RULE_COLUMNS)].reset_index(drop=True)
 
 
+def mine_rules_fpgrowth(
+    basket_matrix: pd.DataFrame,
+    *,
+    min_support: float = DEFAULT_MIN_SUPPORT,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    min_lift: float = DEFAULT_MIN_LIFT,
+    max_len: int | None = DEFAULT_MAX_LEN,
+) -> pd.DataFrame:
+    """
+    Mine association rules with FP-Growth.
+
+    This is the optional P6 comparison path. It has the same parameters,
+    validation, output columns and ordering as :func:`mine_rules`; only the
+    frequent-itemset miner changes. Apriori remains the default.
+
+    See Also
+    --------
+    mine_rules : Shared implementation and full parameter documentation.
+    """
+    return mine_rules(
+        basket_matrix,
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+        algorithm="fpgrowth",
+    )
+
+
 __all__ = [
     "DEFAULT_MAX_LEN",
     "DEFAULT_MIN_CONFIDENCE",
     "DEFAULT_MIN_LIFT",
     "DEFAULT_MIN_SUPPORT",
+    "MINING_ALGORITHMS",
     "REQUIRED_RULE_COLUMNS",
     "RULE_ID_HEX_LENGTH",
     "RULE_ID_PREFIX",
@@ -419,6 +473,7 @@ __all__ = [
     "empty_rules_frame",
     "make_rule_id",
     "mine_rules",
+    "mine_rules_fpgrowth",
     "rules_to_records",
     "validate_thresholds",
 ]

@@ -111,7 +111,12 @@ def make_p4_rules() -> tuple[pd.DataFrame, pd.DataFrame]:
     return transactions, windows
 
 
-def mine_p4_rules(transactions: pd.DataFrame, windows: pd.DataFrame) -> pd.DataFrame:
+def mine_p4_rules(
+    transactions: pd.DataFrame,
+    windows: pd.DataFrame,
+    *,
+    algorithm: str = "apriori",
+) -> pd.DataFrame:
     """Mine the P4 fixture with deliberately low synthetic thresholds."""
     return mine_window_rules(
         transactions,
@@ -121,6 +126,7 @@ def mine_p4_rules(transactions: pd.DataFrame, windows: pd.DataFrame) -> pd.DataF
         min_lift=1.0,
         max_len=3,
         min_product_frequency=1,
+        algorithm=algorithm,
     )
 
 
@@ -837,6 +843,27 @@ def test_lifecycle_labels_on_p4_mining_output():
     assert get_rule_row(labeled, ["COFFEE"], ["CAKE"])["lifecycle"] == "seasonal"
     assert get_rule_row(labeled, ["TEA"], ["BISCUITS"])["lifecycle"] == "seasonal"
     assert set(labeled["lifecycle"]) <= set(LIFECYCLE_LABELS)
+
+
+# ---------------------------------------------------------------------------
+# P6: optional FP-Growth path on the same windows
+# ---------------------------------------------------------------------------
+
+
+def test_window_mining_supports_fpgrowth():
+    transactions, windows = make_p4_rules()
+
+    apriori_rules = mine_p4_rules(transactions, windows)
+    fpgrowth_rules = mine_p4_rules(
+        transactions, windows, algorithm="fpgrowth"
+    )
+
+    pd.testing.assert_frame_equal(apriori_rules, fpgrowth_rules)
+    assert not fpgrowth_rules.empty
+    assert list(fpgrowth_rules.columns) == list(WINDOW_RULE_COLUMNS)
+
+    with pytest.raises(ValueError, match="algorithm"):
+        mine_p4_rules(transactions, windows, algorithm="eclat")
 
 
 if __name__ == "__main__":

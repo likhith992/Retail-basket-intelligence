@@ -10,10 +10,12 @@ import pandas as pd
 import pytest
 
 from src.mining import (
+    MINING_ALGORITHMS,
     REQUIRED_RULE_COLUMNS,
     empty_rules_frame,
     make_rule_id,
     mine_rules,
+    mine_rules_fpgrowth,
     rules_to_records,
 )
 from src.recommender import validate_rules
@@ -246,6 +248,149 @@ def test_input_matrix_is_not_mutated():
     mine_fixture()
 
     pd.testing.assert_frame_equal(baskets, original)
+
+
+# ---------------------------------------------------------------------------
+# P6: optional FP-Growth path
+# ---------------------------------------------------------------------------
+
+
+def test_mining_algorithms_constant():
+    assert MINING_ALGORITHMS == ("apriori", "fpgrowth")
+
+
+def test_fpgrowth_matches_apriori_on_fixture():
+    """Both miners must return the same rule contract on the fixture."""
+    params = {
+        "min_support": 0.10,
+        "min_confidence": 0.50,
+        "min_lift": 1.0,
+        "max_len": 3,
+    }
+    baskets = make_tea_biscuits_baskets()
+
+    apriori_rules = mine_rules(baskets, **params)
+    fpgrowth_rules = mine_rules_fpgrowth(baskets, **params)
+    algorithm_rules = mine_rules(baskets, algorithm="fpgrowth", **params)
+
+    pd.testing.assert_frame_equal(apriori_rules, fpgrowth_rules)
+    pd.testing.assert_frame_equal(fpgrowth_rules, algorithm_rules)
+    assert len(fpgrowth_rules) == 1
+    assert fpgrowth_rules.iloc[0]["rule_id"] == "R-e09743758a61"
+
+
+def test_fpgrowth_matches_apriori_on_multi_item_rules():
+    """Multi-item sides, ordering and IDs must not depend on the miner."""
+    params = {
+        "min_support": 0.10,
+        "min_confidence": 0.50,
+        "min_lift": 1.0,
+        "max_len": 3,
+    }
+    baskets = make_multi_item_baskets()
+
+    apriori_rules = mine_rules(baskets, **params)
+    fpgrowth_rules = mine_rules_fpgrowth(baskets, **params)
+
+    pd.testing.assert_frame_equal(apriori_rules, fpgrowth_rules)
+    assert not fpgrowth_rules.empty
+    assert fpgrowth_rules["rule_id"].is_unique
+    for side in (
+        list(fpgrowth_rules["antecedent"]) + list(fpgrowth_rules["consequent"])
+    ):
+        assert isinstance(side, list)
+        assert side == sorted(side)
+        assert len(side) == len(set(side))
+
+
+@pytest.mark.parametrize(
+    "baskets",
+    [
+        pd.DataFrame(),
+        pd.DataFrame(columns=["TEA", "BISCUITS"]),
+        pd.DataFrame(index=["INV01"]),
+    ],
+)
+def test_fpgrowth_empty_matrix_returns_empty_contract_frame(baskets):
+    pd.testing.assert_frame_equal(
+        mine_rules_fpgrowth(baskets), empty_rules_frame()
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_support": 0},
+        {"min_support": 1.1},
+        {"min_confidence": 0},
+        {"min_confidence": 1.1},
+        {"min_lift": -1},
+        {"max_len": 1},
+        {"max_len": True},
+    ],
+)
+def test_fpgrowth_invalid_thresholds_raise(kwargs):
+    with pytest.raises(ValueError):
+        mine_rules_fpgrowth(make_tea_biscuits_baskets(), **kwargs)
+
+
+@pytest.mark.parametrize("algorithm", ["eclat", "", None, 1])
+def test_invalid_algorithm_raises(algorithm):
+    with pytest.raises(ValueError, match="algorithm"):
+        mine_rules(make_tea_biscuits_baskets(), algorithm=algorithm)
+
+
+def test_fpgrowth_rejects_non_boolean_values():
+    counts = pd.DataFrame({"A": [1, 2], "B": [0, 1]})
+    with pytest.raises(ValueError, match="0/1"):
+        mine_rules_fpgrowth(counts)
+
+    missing = pd.DataFrame({"A": [1.0, float("nan")], "B": [0.0, 1.0]})
+    with pytest.raises(ValueError, match="missing"):
+        mine_rules_fpgrowth(missing)
+
+
+def test_fpgrowth_input_matrix_is_not_mutated():
+    baskets = make_tea_biscuits_baskets()
+    original = baskets.copy(deep=True)
+
+    mine_rules_fpgrowth(
+        baskets,
+        min_support=0.10,
+        min_confidence=0.50,
+        min_lift=1.0,
+    )
+
+    pd.testing.assert_frame_equal(baskets, original)
+
+
+def test_fpgrowth_is_deterministic():
+    params = {
+        "min_support": 0.10,
+        "min_confidence": 0.50,
+        "min_lift": 1.0,
+        "max_len": 3,
+    }
+    first = mine_rules_fpgrowth(make_multi_item_baskets(), **params)
+    second = mine_rules_fpgrowth(make_multi_item_baskets(), **params)
+
+    pd.testing.assert_frame_equal(first, second)
+
+
+def test_fpgrowth_output_accepted_by_recommender_contract():
+    rules = mine_rules_fpgrowth(
+        make_tea_biscuits_baskets(),
+        min_support=0.10,
+        min_confidence=0.50,
+        min_lift=1.0,
+    )
+
+    validated = validate_rules(rules_to_records(rules))
+
+    assert len(validated) == 1
+    assert validated[0]["antecedent"] == ["TEA"]
+    assert validated[0]["consequent"] == ["BISCUITS"]
+    assert validated[0]["rule_id"] == "R-e09743758a61"
 
 
 # ---------------------------------------------------------------------------
