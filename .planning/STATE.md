@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P5, K1–K2 complete; P6 PR #19 open
+**Overall status:** 🟢 In progress — L1–L6, P1–P5, K1–K2, S1–S4 complete and merged; L7 code merged via PR #21; P6 PR #19 open
 
 ## Phase Progress
 
@@ -10,7 +10,7 @@
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
-| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows + minimum basket flag (merged, PR #14); P4 — Per-window Apriori + cross-window matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (PR #19 open) |
+| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (PR #19 open); S4 — Time Compare tab (merged, PR #20) |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
@@ -26,7 +26,7 @@
 | L4 | ✅ Complete | Boolean basket matrix — included in L3 (build_basket_matrix in basket_matrix.py) |
 | L5 | ✅ Complete | End-to-end pipeline in `src/pipeline_integration.py` + `tests/test_pipeline.py` — merged to main (PR #11) |
 | L6 | ✅ Complete | Smoke tests + before/after row counts in `tests/test_pipeline.py` — merged to main (PR #12) |
-| L7 | ⬜ Pending | Depends on L6 + P2 |
+| L7 | ⬜ Ready | Depends on L6 + P2 — both merged, can start |
 | L8 | ⬜ Pending | Depends on L7 |
 
 ### Pragathi (P1–P8)
@@ -59,7 +59,7 @@
 | S1 | ✅ Complete | Streamlit scaffold, uploader, column-mapping UI, sidebar thresholds — `src/app.py`, `streamlit_app.py`, `tests/test_app.py` (19 tests) |
 | S2 | ✅ Complete | Explore tab: KPIs, top products, basket size distribution, daily sales (Plotly) from cleaned data — `src/app.py`, `tests/test_app.py` (11 new tests) |
 | S3 | ✅ Complete | Rules tab: on-demand Apriori mining (sidebar thresholds) + rule table with support/confidence/lift, CSV download — `src/app.py`, `tests/test_app.py` (7 new tests). Reproduces P2's 62 rules on bundled UCI at defaults |
-| S4 | ⬜ Pending | Depends on P6 |
+| S4 | ✅ Complete | Time Compare tab: windows table, lifecycle metrics/chart, labeled-rules table with filter — built on merged P3–P5 (`src/time_compare.py`) without P6 by team decision (P6 FP-Growth comparison is not an input to this tab; still pending with Pragathi). Reproduces P5 counts on bundled UCI at defaults |
 | S5 | ⬜ Pending | Depends on K4 |
 | S6 | ⬜ Pending | Depends on K7 |
 | S7 | ⬜ Pending | Depends on L8, P8, K7 |
@@ -86,8 +86,12 @@
 - PR #12: L6 — Smoke test data flow + before/after row counts
 - PR #13: S1 — Streamlit scaffold, uploader, column mapping, sidebar thresholds
 - PR #14: P3 — Equal-length time windows + minimum basket flag
+- PR #15: S2 — Explore tab (KPIs, top products, basket size, sales over time)
 - PR #16: P4 — Per-window Apriori + cross-window rule matching
-- PR #18: P5 — Lifecycle labels (stable/emerging/fading/seasonal)
+- PR #17: S3 — Rules tab (on-demand Apriori mining + rule table)
+- PR #18: P5 — Rule lifecycle labels (stable/emerging/fading/seasonal)
+- PR #20: S4 — Time Compare tab
+- PR #21: L7 — pipeline integration smoke tests
 
 ## Honesty Rule Compliance
 
@@ -105,14 +109,20 @@
   + labelling 5.0 s. Definitions: stable = >=75% of included windows and both
   endpoints; emerging = absent first, present last; fading = present first,
   absent last; seasonal = remaining patterns
+- S4 measured on full UCI via the UI pipeline at defaults (12 windows,
+  `min_baskets=50`, window support 0.025, confidence 0.5, lift 1.0,
+  `max_len=3`, frequency ≥ 5): 2,046 rule-window rows → 1,286 unique rules
+  labelled 5 stable, 89 emerging, 57 fading, 1,135 seasonal — exactly
+  reproducing the P4/P5 measurements above
 - P6 measured on full UCI (5 timed rounds, matrix construction excluded):
   static 62 rules — Apriori median 0.805 s, FP-Growth median 1.783 s (2.22×
   slower); 12 windows 2,046 rows / 1,286 unique rules — Apriori 0.837 s,
   FP-Growth 2.205 s (2.63× slower). Both algorithms produced exactly identical
   rule DataFrames; Apriori remains the default. Full setup in
   `docs/fp_growth_comparison.md`
-- Task codes reflect actual state: L1–L6, P1–P5 and K1–K2 complete/merged;
-  P6 PR #19 open; P7–P8 and K3–K8 pending
+- Task codes reflect actual state: L1–L6, P1–P5, K1–K2 and S1–S4
+  complete/merged; L7 code merged; P6 PR #19 open; P7–P8, K3–K8,
+  S5–S10 pending
 - No illustrative results presented as real
 
 ---

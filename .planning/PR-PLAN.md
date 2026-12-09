@@ -95,7 +95,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | S1 | Scaffold Streamlit project; basic app layout; file uploader; sidebar for mining thresholds | `src/app.py`, `streamlit_app.py` | App runs locally; uploader accepts CSV/Excel; sidebar sliders functional | L1 | ✅ Complete — `feat/sba` (local, PR pending): uploader + column-mapping shell + thresholds aligned to `mining.py` defaults; `tests/test_app.py` passing |
 | S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ✅ Complete — `feat/sba`: KPIs + 3 Plotly charts from cached `clean_data()` output; helpers `top_products`/`basket_sizes`/`sales_over_time` tested in `tests/test_app.py` |
 | S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ✅ Complete — `feat/sba`: Mine-rules button (basket matrix + `mine_rules`, cached), display table via `format_rules_for_display`, StockCode stringification for Excel-sourced codes; `tests/test_app.py` |
-| S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 | ⬜ Pending |
+| S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 (waived — see note) | ✅ Complete — `feat/sba`: built on merged P3–P5 outputs in `src/time_compare.py`; P6 (FP-Growth comparison in `src/mining.py`) is not an input to this tab and remains pending with Pragathi. Windows table + lifecycle metrics/chart + filtered labeled-rules table; reproduces P5 UCI counts at defaults |
 | S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ⬜ Pending |
 | S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ⬜ Pending |
 | S7 | Connect all 5 tabs; add caching; lazy-load on "Mine" click | `src/app.py`, `src/utils.py` | All tabs connected; caching active; app runs without crashing | L8 + P8 + K7 | ⬜ Pending |
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 - L1-L6, P1-P5, K1-K2 complete and merged (PRs #8-#18); P6 optional FP-Growth comparison is in PR #19.*
+*Last updated: 2026-12-09 — L1–L6, P1–P5, K1–K2, S1–S4 complete/merged (PRs #8–#18, #20–#21); L7 code merged via PR #21; P6 FP-Growth comparison is in PR #19; P7 next.*

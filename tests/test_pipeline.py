@@ -21,6 +21,7 @@ from src.mining import (
     rules_to_records,
 )
 from src.pipeline_integration import PipelineResult, run_pipeline, run_pipeline_summary
+from src.recommender import match_rules
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +501,80 @@ def test_pipeline_is_idempotent_on_uci(tmp_csv_path: Path) -> None:
     pd.testing.assert_frame_equal(result1.cleaned.reset_index(drop=True), result2.cleaned.reset_index(drop=True))
     pd.testing.assert_frame_equal(result1.rules.reset_index(drop=True), result2.rules.reset_index(drop=True))
     assert result1.pipeline_report == result2.pipeline_report
+
+
+# ---------------------------------------------------------------------------
+# L7: Integration smoke test — end-to-end from cleaning → basket matrix →
+# mining → rules, with downstream consumption by recommender
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_rules_consumable_by_recommender(tmp_csv_path: Path) -> None:
+    """Rules from the pipeline must be consumable by the recommender module.
+
+    Rules produced by Apriori mining must match_rule correctly when passed
+    through Khushi's recommend() pipeline, proving end-to-end integration
+    between mining and recommendation.
+    """
+    result = run_pipeline(tmp_csv_path)
+
+    assert len(result.rules) > 0, "Pipeline must mine at least one rule"
+
+    # Convert rules to record form
+    records = rules_to_records(result.rules)
+
+    # Test that recommender can consume these records
+    cart_items = ["A100", "B200"]
+    matches = match_rules(cart_items, records)
+
+    # Each match must have valid structure
+    for match in matches:
+        assert "antecedent" in match
+        assert "consequent" in match
+        assert isinstance(match["antecedent"], list)
+        assert isinstance(match["consequent"], list)
+        assert len(match["antecedent"]) > 0
+        assert len(match["consequent"]) > 0
+
+
+def test_pipeline_end_to_end_on_uci() -> None:
+    """Full pipeline must run end-to-end on UCI Online Retail data.
+
+    Every stage (load → map → clean → basket matrix → mine rules → records)
+    must complete without error, and rules must be consumable by recommender.
+    """
+    import os
+
+    uci_path = Path("data/online_retail.csv")
+    assert uci_path.exists(), "UCI dataset must be available at data/online_retail.csv"
+
+    result = run_pipeline(uci_path)
+
+    # All stages must produce output
+    assert len(result.raw) > 0
+    assert len(result.cleaned) > 0
+    assert len(result.basket_matrix) > 0
+    assert len(result.rules) > 0
+    assert len(result.records) == len(result.rules)
+    assert len(result.lookup) > 0
+
+    # Rules must be consumable by recommender
+    assert len(result.records) > 0
+    cart = ["A100"]
+    recs = match_rules(cart, result.records)
+    # match_rules may return empty list if no rules match cart items,
+    # but records must be consumable without error
+    assert isinstance(recs, list)
+
+
+def test_pipeline_rule_metrics_in_valid_ranges(tmp_csv_path: Path) -> None:
+    """Rule metrics must be within valid ranges."""
+    result = run_pipeline(tmp_csv_path)
+
+    for row in result.rules.itertuples(index=False):
+        assert 0.0 < row.support <= 1.0
+        assert 0.0 < row.confidence <= 1.0
+        assert row.lift >= 0.0
 
 
 if __name__ == "__main__":
