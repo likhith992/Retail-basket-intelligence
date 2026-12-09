@@ -3,10 +3,10 @@ Streamlit Interface — App Scaffold (S1)
 =========================================
 Basic Streamlit layout, file uploader shell, column-mapping controls and
 sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
-cleaned data, the Rules tab (S3) mines/displays association rules and the
-Time Compare tab (S4) labels rule lifecycles across time windows; the
-remaining tabs are placeholders until S5 (Recommend) and S6 (Evaluation),
-wired together in S7.
+cleaned data, the Rules tab (S3) mines/displays association rules, the
+Time Compare tab (S4) labels rule lifecycles across time windows and the
+Recommend tab (S5) suggests products for a cart; the Evaluation tab is
+still a placeholder until S6, wired together in S7.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -46,7 +46,10 @@ from src.mining import (
     DEFAULT_MIN_SUPPORT,
     empty_rules_frame,
     mine_rules,
+    rules_to_records,
 )
+from src.recommender import DEFAULT_K as RECOMMENDER_DEFAULT_K
+from src.recommender import recommend
 from src.time_compare import (
     DEFAULT_MIN_BASKETS,
     DEFAULT_N_WINDOWS,
@@ -698,6 +701,85 @@ def format_labeled_rules_for_display(
 
 
 # ---------------------------------------------------------------------------
+# Recommend-tab helpers (S5) — pure logic, no Streamlit rendering
+# ---------------------------------------------------------------------------
+
+#: Columns of the display-ready suggestions table.
+DISPLAY_SUGGESTION_COLUMNS: tuple[str, ...] = (
+    "Rank", "Suggested product", "Explanation", "Support", "Confidence", "Lift", "Rule ID",
+)
+
+
+def popularity_map(df: pd.DataFrame) -> dict[str, float]:
+    """
+    StockCode → number of distinct baskets containing it (fallback scores).
+
+    StockCodes are normalised to strings (Excel-sourced numerics included).
+    Returns ``{}`` for empty input or missing required columns.
+    """
+    if df.empty or not {"InvoiceNo", "StockCode"} <= set(df.columns):
+        return {}
+    work = _stringify_stock_codes(df)
+    counts = work.groupby("StockCode")["InvoiceNo"].nunique()
+    return {str(code): float(count) for code, count in counts.items()}
+
+
+def build_recommendations(
+    cleaned_df: pd.DataFrame,
+    rules_df: Optional[pd.DataFrame],
+    cart_items: Iterable[Any],
+    k: int,
+) -> dict[str, Any]:
+    """
+    Build contract recommendations for a cart (see ``recommender_contract.md``).
+
+    Converts mined rules to records, builds the popularity fallback scores
+    from the same cleaned data (the full-data equivalent of Khushi's
+    training-period popularity for the demo), and delegates all matching,
+    ranking, explanation and fallback behaviour to ``recommend``.
+    ``rules_df=None`` means no rules mined yet — fallback only.
+    """
+    records = rules_to_records(rules_df) if rules_df is not None else []
+    cart = [str(item) for item in cart_items]
+    return recommend(cart, records, k=int(k), popularity=popularity_map(cleaned_df))
+
+
+def format_suggestions_for_display(
+    result: dict[str, Any], labels: Optional[dict[str, str]] = None
+) -> pd.DataFrame:
+    """
+    Display-ready suggestions table from a ``recommend`` result.
+
+    Products use ``Description (StockCode)`` labels when available;
+    explanations are shown verbatim from the contract (StockCodes with
+    real rule metrics). Fallback suggestions (``rule_id == ""``) show
+    ``"—"`` for metrics instead of their neutral 0.0 placeholders so
+    they are never mistaken for measured rule metrics.
+    """
+    labels = labels or {}
+    suggestions = result.get("suggestions", []) if result else []
+    if not suggestions:
+        return pd.DataFrame(columns=list(DISPLAY_SUGGESTION_COLUMNS))
+
+    rows = []
+    for suggestion in suggestions:
+        code = str(suggestion["product"])
+        is_fallback = not suggestion.get("rule_id")
+        rows.append(
+            {
+                "Rank": int(suggestion["rank"]),
+                "Suggested product": _display_label(code, labels.get(code)),
+                "Explanation": str(suggestion["explanation"]),
+                "Support": "—" if is_fallback else round(float(suggestion["support"]), 4),
+                "Confidence": "—" if is_fallback else round(float(suggestion["confidence"]), 4),
+                "Lift": "—" if is_fallback else round(float(suggestion["lift"]), 4),
+                "Rule ID": str(suggestion.get("rule_id") or "—"),
+            }
+        )
+    return pd.DataFrame(rows, columns=list(DISPLAY_SUGGESTION_COLUMNS))
+
+
+# ---------------------------------------------------------------------------
 # Sidebar: data source + mining thresholds
 # ---------------------------------------------------------------------------
 
@@ -845,11 +927,10 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Explore tab (S2), Rules tab (S3), Time Compare tab (S4) + placeholders (S5–S6)
+# Explore/Rules/Time Compare/Recommend tabs (S2–S5) + Evaluation placeholder (S6)
 # ---------------------------------------------------------------------------
 
 _TAB_PLACEHOLDERS = (
-    ("Recommend", "Cart recommendations with plain-language explanations — coming in S5."),
     ("Evaluation", "Hit-rate @ K vs most-popular baseline — coming in S6."),
 )
 
@@ -1203,15 +1284,126 @@ def render_time_compare_tab() -> None:
     st.dataframe(display)
 
 
+def render_recommend_tab() -> None:
+    """S5: cart multiselect → ranked, explained suggestions (REC-01)."""
+    st.header("Recommend")
+
+    cleaned_df = st.session_state.get("cleaned_df")
+    if cleaned_df is None:
+        mapped_df = st.session_state.get("mapped_df")
+        if mapped_df is None:
+            st.info(
+                "Upload a file and apply the column mapping above — pick a "
+                "cart here to get ranked, explained product suggestions."
+            )
+            return
+        cleaned_df, report = _clean_cached(mapped_df)
+        st.session_state["cleaned_df"] = cleaned_df
+        st.session_state["cleaning_report"] = report
+
+    if cleaned_df.empty:
+        st.warning("No valid rows after cleaning — check the column mapping above.")
+        return
+
+    labels = build_label_map(cleaned_df)
+    popularity = popularity_map(cleaned_df)
+    options = sorted(popularity, key=lambda code: (-popularity[code], code))
+
+    rules_df = st.session_state.get("rules_df")
+    if rules_df is None:
+        st.info(
+            "No rules mined yet — recommendations will use the popularity "
+            "fallback only. Mine rules in the **Rules** tab first for "
+            "rule-based suggestions with explanations."
+        )
+
+    cart = st.multiselect(
+        "Cart — select products",
+        options=options,
+        format_func=lambda code: _display_label(code, labels.get(code)),
+        key="rec_cart",
+        help="Suggestions only include products not already in the cart.",
+    )
+    top_k = st.slider(
+        "Suggestions (top-K)", min_value=1, max_value=20, step=1,
+        value=int(RECOMMENDER_DEFAULT_K), key="rec_k",
+    )
+
+    if st.button("Recommend", key="rec_run_button"):
+        if not cart:
+            st.session_state.pop("rec_result", None)
+            st.session_state.pop("rec_params", None)
+            st.warning("Select at least one product to get recommendations.")
+        else:
+            result = build_recommendations(cleaned_df, rules_df, cart, int(top_k))
+            st.session_state["rec_result"] = result
+            st.session_state["rec_params"] = {
+                "cart": [str(code) for code in cart],
+                "k": int(top_k),
+                "rules_count": 0 if rules_df is None else int(len(rules_df)),
+            }
+
+    result = st.session_state.get("rec_result")
+    params = st.session_state.get("rec_params")
+    if result is None or params is None:
+        return
+
+    current_rules_count = 0 if rules_df is None else int(len(rules_df))
+    if (
+        [str(code) for code in cart] != params["cart"]
+        or int(top_k) != params["k"]
+        or current_rules_count != params["rules_count"]
+    ):
+        st.warning(
+            "Cart, top-K or mined rules changed since the last recommendation "
+            "— click **Recommend** again to refresh."
+        )
+
+    suggestions = result.get("suggestions", [])
+    metric_count, metric_source = st.columns(2)
+    metric_count.metric("Suggestions", f"{len(suggestions):,}")
+    metric_source.metric(
+        "Source", "Popularity fallback" if result.get("fallback_used") else "Mined rules"
+    )
+
+    if result.get("fallback_used"):
+        st.info(
+            "No mined rule matched this cart — showing the most popular "
+            "items instead (cold-start fallback)."
+        )
+    if not suggestions:
+        st.warning(
+            "No suggestions available — the cart already covers the popular "
+            "products. Remove an item or mine rules with lower thresholds."
+        )
+        return
+
+    for suggestion in suggestions:
+        code = str(suggestion["product"])
+        st.markdown(
+            f"{int(suggestion['rank'])}. **{_display_label(code, labels.get(code))}**"
+            f" — {suggestion['explanation']}"
+        )
+
+    with st.expander("Suggestions (table)"):
+        st.dataframe(format_suggestions_for_display(result, labels))
+        st.caption(
+            "Explanations are generated verbatim by the recommender contract "
+            "(StockCodes with real rule metrics; fallback metrics show —)."
+        )
+
+
 def render_tabs() -> None:
-    tabs = st.tabs(["Explore", "Rules", "Time Compare", *[name for name, _ in _TAB_PLACEHOLDERS]])
+    tabs = st.tabs(["Explore", "Rules", "Time Compare", "Recommend", *[name for name, _ in _TAB_PLACEHOLDERS]])
     with tabs[0]:
         render_explore_tab()
     with tabs[1]:
         render_rules_tab()
     with tabs[2]:
         render_time_compare_tab()
-    for tab, (name, message) in zip(tabs[3:], _TAB_PLACEHOLDERS):
+    with tabs[3]:
+        render_recommend_tab()
+    for tab, (name, message) in zip(tabs[4:], _TAB_PLACEHOLDERS):
         with tab:
             st.header(name)
             st.info(message)
@@ -1244,6 +1436,8 @@ def main() -> None:
         st.session_state.pop("tc_windows", None)
         st.session_state.pop("tc_labeled_rules", None)
         st.session_state.pop("tc_info", None)
+        st.session_state.pop("rec_result", None)
+        st.session_state.pop("rec_params", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "

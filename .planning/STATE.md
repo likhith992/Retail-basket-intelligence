@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K3, S1–S4 complete and merged; L7 code merged via PR #21; K4 popularity fallback in PR #24, awaiting review
+**Overall status:** 🟢 In progress — L1–L7, P1–P6, K1–K4, S1–S5 complete (S5 PR pending); P7 ready (critical path for K5)
 
 ## Phase Progress
 
@@ -11,7 +11,7 @@
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
-| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K3 merged (contract, matching, ranking/explanations); K4 popularity fallback in PR; K5–K8 pending |
+| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K4 merged (contract, matching, ranking/explanations, fallback); S5 Recommend tab (UI PR pending); K5–K8 pending |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
 
@@ -26,7 +26,7 @@
 | L4 | ✅ Complete | Boolean basket matrix — included in L3 (build_basket_matrix in basket_matrix.py) |
 | L5 | ✅ Complete | End-to-end pipeline in `src/pipeline_integration.py` + `tests/test_pipeline.py` — merged to main (PR #11) |
 | L6 | ✅ Complete | Smoke tests + before/after row counts in `tests/test_pipeline.py` — merged to main (PR #12) |
-| L7 | ⬜ Ready | Depends on L6 + P2 — both merged, can start |
+| L7 | ✅ Complete | End-to-end pipeline integration smoke tests in `tests/test_pipeline.py` — merged to main (PRs #21/#22) |
 | L8 | ⬜ Pending | Depends on L7 |
 
 ### Pragathi (P1–P8)
@@ -38,7 +38,7 @@
 | P4 | ✅ Complete | Per-window Apriori + cross-window matching in `src/time_compare.py` + 12 tests — merged to main (PR #16); default window `min_support=0.025` |
 | P5 | ✅ Complete | Lifecycle labels (stable/emerging/fading/seasonal) in `src/time_compare.py` + 8 tests — merged to main (PR #18) |
 | P6 | ✅ Complete | Optional FP-Growth in `mine_rules(..., algorithm="fpgrowth")`, `mine_rules_fpgrowth()` and `mine_window_rules(..., algorithm="fpgrowth")` + 11 tests + `docs/fp_growth_comparison.md` — merged via PR #19 |
-| P7 | ⬜ Ready | Depends on P6 (complete locally) |
+| P7 | ⬜ Ready | Depends on P6 (merged, PR #19) |
 | P8 | ⬜ Pending | |
 
 ### Khushi (K1–K8)
@@ -47,7 +47,7 @@
 | K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
 | K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — merged to main (PR #10) |
 | K3 | ✅ Complete | Ranking, duplicate resolution, top-K and explanation sentences in `rank_candidates()` + `recommend()` rule-match path + 43 tests — merged via PR #23 |
-| K4 | ✅ Complete | Popularity fallback in `recommend()` (cart exclusion, popularity-desc/product-asc order, top-K, neutral non-rule fields) + 14 tests — `feat/khushi` (PR #24 open, awaiting review) |
+| K4 | ✅ Complete | Popularity fallback in `recommend()` (cart exclusion, popularity-desc/product-asc order, top-K, neutral non-rule fields) + 14 tests — merged to main (PR #24) |
 | K5 | ⬜ Pending | Depends on P7 |
 | K6 | ⬜ Pending | Depends on K5 |
 | K7 | ⬜ Pending | Depends on K6 |
@@ -60,7 +60,7 @@
 | S2 | ✅ Complete | Explore tab: KPIs, top products, basket size distribution, daily sales (Plotly) from cleaned data — `src/app.py`, `tests/test_app.py` (11 new tests) |
 | S3 | ✅ Complete | Rules tab: on-demand Apriori mining (sidebar thresholds) + rule table with support/confidence/lift, CSV download — `src/app.py`, `tests/test_app.py` (7 new tests). Reproduces P2's 62 rules on bundled UCI at defaults |
 | S4 | ✅ Complete | Time Compare tab: windows table, lifecycle metrics/chart, labeled-rules table with filter — built on merged P3–P5 (`src/time_compare.py`) without P6 by team decision (P6 FP-Growth comparison is not an input to this tab; still pending with Pragathi). Reproduces P5 counts on bundled UCI at defaults |
-| S5 | ⬜ Pending | Depends on K4 |
+| S5 | ✅ Complete | Recommend tab: cart multiselect + top-K, ranked suggestions with contract explanations (rule path) and popularity fallback — `src/app.py`, `tests/test_app.py` (6 new tests) |
 | S6 | ⬜ Pending | Depends on K7 |
 | S7 | ⬜ Pending | Depends on L8, P8, K7 |
 | S8 | ⬜ Pending | |
@@ -69,7 +69,7 @@
 
 ## Active PRs
 
-- PR #24: K4 — Popularity-based cold-start fallback (`feat/khushi` → `main`) — open, awaiting review
+- None open at time of writing (S5 PR from `feat/sba` pending creation/review)
 
 ## Merged PRs
 
@@ -90,8 +90,12 @@
 - PR #16: P4 — Per-window Apriori + cross-window rule matching
 - PR #17: S3 — Rules tab (on-demand Apriori mining + rule table)
 - PR #18: P5 — Rule lifecycle labels (stable/emerging/fading/seasonal)
+- PR #19: P6 — Optional FP-Growth comparison + runtime documentation
 - PR #20: S4 — Time Compare tab
 - PR #21: L7 — pipeline integration smoke tests
+- PR #22: L7 — end-to-end pipeline integration smoke tests (completion)
+- PR #23: K3 — Rank candidates and generate explanation sentences
+- PR #24: K4 — Popularity-based cold-start fallback
 
 ## Honesty Rule Compliance
 
@@ -120,9 +124,11 @@
   FP-Growth 2.205 s (2.63× slower). Both algorithms produced exactly identical
   rule DataFrames; Apriori remains the default. Full setup in
   `docs/fp_growth_comparison.md`
-- Task codes reflect actual state: L1–L6, P1–P6, K1–K3 and S1–S4
-  complete/merged; L7 code merged; K4 in PR #24; P7–P8, K5–K8,
-  S5–S10 pending
+- S5 verified on full UCI via the UI pipeline: cart `[22698]` with the
+  62 S3 rules returns 22697/22699 with lift 18.39 explanations; a
+  non-antecedent cart (`POST`) exercises the popularity fallback
+- Task codes reflect actual state: L1–L7, P1–P6, K1–K4 and S1–S5
+  complete/merged (S5 PR pending); P7 ready; P8, L8, K5–K8, S6–S10 pending
 - No illustrative results presented as real
 
 ---
