@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K7, S1–S5 complete and merged; L7 code merged via PR #21; S5 Recommend tab merged via PR #25; K6 hit-rate @ K merged via PR #30; K7 baseline comparison implemented (PR pending review); K8 pending
+**Overall status:** 🟢 In progress — P1–P6, K1–K8, S1–S6 complete/merged (S6 PR pending); P7 in open PR #31 (critical path for S7)
 
 ## Phase Progress
 
@@ -11,7 +11,7 @@
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
-| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K7 merged (contract, matching, ranking/explanations, fallback, time-split holdout, hit-rate @ K, baseline comparison); S5 Recommend tab UI merged via PR #25; K8 pending |
+| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K8 merged (through baseline comparison PR #32 and recommender tests PR #34); S5 merged via PR #25; S6 Evaluation tab (UI PR pending) |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
 
@@ -50,8 +50,8 @@
 | K4 | ✅ Complete | Popularity fallback in `recommend()` (cart exclusion, popularity-desc/product-asc order, top-K, neutral non-rule fields) + 14 tests — merged to main (PR #24) |
 | K5 | ✅ Complete | Time-split holdout: chronological train/test split with no leakage + train-only rule mining in `src/evaluation.py` + 30 tests — merged via PR #27; uses P2/P3 infrastructure on main (P7 precomputed store not required for core split) |
 | K6 | ✅ Complete | Hit rate @ K: leave-one-out per eligible test basket (≥2 products), recommend top-K from train rules + train popularity fallback, `hit_rate_at_k = hits / cases` — merged via PR #30 |
-| K7 | ✅ Complete | Most-popular baseline comparison: rule-based vs baseline hit rate @ K in `evaluate()` — `src/evaluation.py` + 11 tests — `feat/khushi` (PR pending review) |
-| K8 | ⬜ Pending | Depends on K4 |
+| K7 | ✅ Complete | Most-popular baseline comparison: rule-based vs baseline hit rate @ K in `evaluate()` — `src/evaluation.py` + 11 tests — merged to main (PR #32) |
+| K8 | ✅ Complete | Recommender unit tests with rule fixtures — merged to main (PR #34) |
 
 ### S B Adhya (S1–S10)
 | Code | Status | Notes |
@@ -61,7 +61,7 @@
 | S3 | ✅ Complete | Rules tab: on-demand Apriori mining (sidebar thresholds) + rule table with support/confidence/lift, CSV download — `src/app.py`, `tests/test_app.py` (7 new tests). Reproduces P2's 62 rules on bundled UCI at defaults |
 | S4 | ✅ Complete | Time Compare tab: windows table, lifecycle metrics/chart, labeled-rules table with filter — built on merged P3–P5 (`src/time_compare.py`) without P6 by team decision (P6 FP-Growth comparison is not an input to this tab; still pending with Pragathi). Reproduces P5 counts on bundled UCI at defaults |
 | S5 | ✅ Complete | Recommend tab: cart multiselect + top-K, ranked suggestions with contract explanations (rule path) and popularity fallback — `src/app.py`, `tests/test_app.py` (6 new tests) |
-| S6 | ⬜ Pending | Depends on K7 |
+| S6 | ✅ Complete | Evaluation tab: time-split hit-rate @ K chart vs most-popular baseline (Khushi's `build_holdout`/`evaluate`), params + periods + runtime caption — `src/app.py`, `tests/test_app.py` (5 new tests). Measured on bundled UCI at defaults: 3.1% vs 1.7% baseline (see Honesty section) |
 | S7 | ⬜ Pending | Depends on L8, P8, K7 |
 | S8 | ⬜ Pending | |
 | S9 | ⬜ Pending | Depends on all complete |
@@ -69,7 +69,9 @@
 
 ## Active PRs
 
-- None open at time of writing (S5 PR from `feat/sba` pending creation/review)
+- PR #31: P7 — precomputed JSON store + cached app loader (`feat/pragathi-p7` → `main`) — open
+- PR #33: Feat/likhith (`feat/likhith` → `main`) — open
+- S6 PR from `feat/sba` pending creation/review
 
 ## Merged PRs
 
@@ -96,6 +98,12 @@
 - PR #22: L7 — end-to-end pipeline integration smoke tests (completion)
 - PR #23: K3 — Rank candidates and generate explanation sentences
 - PR #24: K4 — Popularity-based cold-start fallback
+- PR #25: S5 — Recommend tab
+- PR #27: K5 — Time-split holdout for hit-rate evaluation
+- PR #28: Feat/likhith
+- PR #30: K6 — Hit rate @ K evaluation
+- PR #32: K7 — Most-popular baseline comparison
+- PR #34: K8 — Unit-test recommender logic with rule fixtures
 
 ## Honesty Rule Compliance
 
@@ -127,9 +135,14 @@
 - S5 verified on full UCI via the UI pipeline: cart `[22698]` with the
   62 S3 rules returns 22697/22699 with lift 18.39 explanations; a
   non-antecedent cart (`POST`) exercises the popularity fallback
-- Task codes reflect actual state: L1–L7, P1–P6, K1–K7 and S1–S5
-  complete/merged; P7 ready; P8, L8, K8,
-  S6–S10 pending
+- S6 measured on full UCI via the UI pipeline at defaults (train
+  fraction 0.7 chronological split, K=5, sidebar thresholds, frequency
+  ≥ 5, Apriori): 75 train rules; 7,368 eligible test baskets / 224,057
+  leave-one-out cases; hit rate @ 5 = 3.1% (6,953 hits) vs most-popular
+  baseline 1.7% (3,834 hits); evaluation runtime 609 s — disclosed in
+  the tab and the S6 PR because full-UCI runs are slow
+- Task codes reflect actual state: P1–P6, K1–K8 and S1–S6
+  complete/merged (S6 PR pending); P7 in open PR #31; P8, S7–S10 pending
 - No illustrative results presented as real
 
 ---

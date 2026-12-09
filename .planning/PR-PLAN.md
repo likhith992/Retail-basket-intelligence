@@ -97,7 +97,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ✅ Complete — `feat/sba`: Mine-rules button (basket matrix + `mine_rules`, cached), display table via `format_rules_for_display`, StockCode stringification for Excel-sourced codes; `tests/test_app.py` |
 | S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 (waived — see note) | ✅ Complete — `feat/sba`: built on merged P3–P5 outputs in `src/time_compare.py`; P6 (FP-Growth comparison in `src/mining.py`) is not an input to this tab and remains pending with Pragathi. Windows table + lifecycle metrics/chart + filtered labeled-rules table; reproduces P5 UCI counts at defaults |
 | S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ✅ Complete — `feat/sba`: cart multiselect + top-K over cached cleaned/mined session data via Khushi's `recommend()` (rules_to_records + basket-count popularity); rule explanations verbatim, fallback flagged with `—` metrics; `tests/test_app.py` |
-| S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ⬜ Pending |
+| S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ✅ Complete — `feat/sba`: cached `build_holdout` (train-only mining, Apriori/FP-Growth selector) + Khushi's `evaluate()`; metrics, grouped chart, per-case details; measured on bundled UCI (3.1% vs 1.7% @ K=5, ~10 min full run disclosed in tab); `tests/test_app.py` |
 | S7 | Connect all 5 tabs; add caching; lazy-load on "Mine" click | `src/app.py`, `src/utils.py` | All tabs connected; caching active; app runs without crashing | L8 + P8 + K7 | ⬜ Pending |
 | S8 | Dashboard polish; `session_state` for UI state; final UI review | `src/app.py` | UI polished; state preserved across interactions | S7 | ⬜ Pending |
 | S9 | Finalize written report and PPT slides; rehearse live demo | `docs/report.md`, `docs/slides.pptx` | Report and slides complete; demo rehearsed; honesty rule applied | All tasks complete | ⬜ Pending |
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-10 — L1–L7, P1–P6, K1–K7, S1–S5 complete/merged (through PR #30); P7 ready; P8, L8, K8, S6–S10 next.*
+*Last updated: 2026-12-10 — P1–P6, K1–K8, S1–S6 complete/merged (through PR #34; S6 PR pending); P7 in open PR #31; P8, S7–S10 next.*

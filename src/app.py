@@ -4,9 +4,10 @@ Streamlit Interface — App Scaffold (S1)
 Basic Streamlit layout, file uploader shell, column-mapping controls and
 sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
 cleaned data, the Rules tab (S3) mines/displays association rules, the
-Time Compare tab (S4) labels rule lifecycles across time windows and the
-Recommend tab (S5) suggests products for a cart; the Evaluation tab is
-still a placeholder until S6, wired together in S7.
+Time Compare tab (S4) labels rule lifecycles across time windows, the
+Recommend tab (S5) suggests products for a cart and the Evaluation tab
+(S6) reports hit-rate @ K vs the popularity baseline; final wiring and
+caching polish land in S7.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -39,6 +40,7 @@ import streamlit as st
 from src.basket_matrix import build_basket_matrix, build_stockcode_lookup
 from src.cleaning import clean_data
 from src.data_loading import REQUIRED_COLUMNS, map_columns
+from src.evaluation import build_holdout, evaluate
 from src.mining import (
     DEFAULT_MAX_LEN,
     DEFAULT_MIN_CONFIDENCE,
@@ -430,6 +432,29 @@ def _label_cached(matched: pd.DataFrame, windows: pd.DataFrame) -> pd.DataFrame:
     return label_rule_lifecycles(matched, windows)
 
 
+@st.cache_data(show_spinner=False)
+def _build_holdout_cached(
+    df: pd.DataFrame,
+    train_fraction: float,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+    min_product_frequency: int,
+    algorithm: str,
+):
+    return build_holdout(
+        df,
+        train_fraction=train_fraction,
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+        min_product_frequency=min_product_frequency,
+        algorithm=algorithm,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Rules-tab helpers (S3) — pure logic, no Streamlit rendering
 # ---------------------------------------------------------------------------
@@ -780,6 +805,131 @@ def format_suggestions_for_display(
 
 
 # ---------------------------------------------------------------------------
+# Evaluation-tab helpers (S6) — pure logic, no Streamlit rendering
+# ---------------------------------------------------------------------------
+
+#: Columns of the display-ready per-case evaluation details table.
+DISPLAY_EVAL_DETAILS_COLUMNS: tuple[str, ...] = (
+    "Invoice", "Hidden item", "Cart", "Recommended", "Baseline recommended",
+    "Rule hit", "Baseline hit",
+)
+
+
+def evaluation_counts(result: Any) -> dict[str, int]:
+    """Counts behind a HitRateResult: eligible baskets, cases, rule/baseline hits."""
+    details = list(getattr(result, "details", []) or [])
+    return {
+        "eligible_baskets": int(getattr(result, "n_eligible_baskets", 0)),
+        "cases": len(details),
+        "hits": int(getattr(result, "n_hits", 0)),
+        "baseline_hits": int(sum(1 for d in details if d.get("baseline_hit"))),
+    }
+
+
+def run_evaluation(
+    cleaned_df: pd.DataFrame,
+    *,
+    train_fraction: float,
+    k: int,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+    min_product_frequency: int = 5,
+    algorithm: str = "apriori",
+):
+    """
+    Time-split holdout evaluation for the Evaluation tab (K5–K7 via UI).
+
+    Splits chronologically, mines rules on training data only, then runs
+    leave-one-out hit-rate @ K for the recommender and the most-popular
+    baseline. StockCodes are normalised first (Excel numerics would
+    otherwise fail train mining). Returns ``(result, info)`` with the
+    parameters, period labels, row/rule counts and runtime seconds.
+
+    Raises ``ValueError`` (e.g. unparseable dates) for the caller to surface.
+    """
+    work = _stringify_stock_codes(cleaned_df)
+    started = time.perf_counter()
+    holdout = _build_holdout_cached(
+        work,
+        float(train_fraction),
+        float(min_support),
+        float(min_confidence),
+        float(min_lift),
+        None if max_len is None else int(max_len),
+        int(min_product_frequency),
+        str(algorithm),
+    )
+    result = evaluate(holdout, k=int(k))
+    counts = evaluation_counts(result)
+    info = {
+        "train_fraction": float(train_fraction),
+        "k": int(k),
+        "min_support": float(min_support),
+        "min_confidence": float(min_confidence),
+        "min_lift": float(min_lift),
+        "max_len": None if max_len is None else int(max_len),
+        "min_product_frequency": int(min_product_frequency),
+        "algorithm": str(algorithm),
+        "cutoff": str(holdout.split.cutoff),
+        "train_period": holdout.split.train_period,
+        "test_period": holdout.split.test_period,
+        "train_rows": int(len(holdout.split.train)),
+        "test_rows": int(len(holdout.split.test)),
+        "train_rules": int(len(holdout.rules)),
+        "cases": counts["cases"],
+        "baseline_hits": counts["baseline_hits"],
+        "runtime_s": round(time.perf_counter() - started, 3),
+    }
+    return result, info
+
+
+def hit_rate_chart(result: Any):
+    """Bar chart: rule-based hit rate @ K vs popularity baseline."""
+    baseline = getattr(result, "baseline_hit_rate_at_k", None)
+    fig = px.bar(
+        x=["Rule-based recommendations", "Most-popular baseline"],
+        y=[float(result.hit_rate_at_k), float(baseline or 0.0)],
+        labels={"x": "Method", "y": f"Hit rate @ {result.k}"},
+    )
+    fig.update_layout(yaxis_title=f"Hit rate @ {result.k}", xaxis_title=None, yaxis_range=[0, 1])
+    return fig
+
+
+def format_evaluation_details_for_display(
+    result: Any,
+    labels: Optional[dict[str, str]] = None,
+    limit: int = 100,
+) -> pd.DataFrame:
+    """First ``limit`` leave-one-out cases as a display table (labels applied)."""
+    labels = labels or {}
+    details = list(getattr(result, "details", []) or [])[: int(limit)]
+    if not details:
+        return pd.DataFrame(columns=list(DISPLAY_EVAL_DETAILS_COLUMNS))
+
+    def _join(codes: Iterable[Any]) -> str:
+        parts = [_display_label(str(code), labels.get(str(code))) for code in codes]
+        return ", ".join(parts) if parts else "—"
+
+    return pd.DataFrame(
+        {
+            "Invoice": [str(d["invoice"]) for d in details],
+            "Hidden item": [
+                _display_label(str(d["hidden_item"]), labels.get(str(d["hidden_item"])))
+                for d in details
+            ],
+            "Cart": [_join(d["cart"]) for d in details],
+            "Recommended": [_join(d["recommended"]) for d in details],
+            "Baseline recommended": [_join(d["baseline_recommended"]) for d in details],
+            "Rule hit": ["Yes" if d["hit"] else "No" for d in details],
+            "Baseline hit": ["Yes" if d["baseline_hit"] else "No" for d in details],
+        },
+        columns=list(DISPLAY_EVAL_DETAILS_COLUMNS),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Sidebar: data source + mining thresholds
 # ---------------------------------------------------------------------------
 
@@ -927,12 +1077,8 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Explore/Rules/Time Compare/Recommend tabs (S2–S5) + Evaluation placeholder (S6)
+# Explore/Rules/Time Compare/Recommend/Evaluation tabs (S2–S6)
 # ---------------------------------------------------------------------------
-
-_TAB_PLACEHOLDERS = (
-    ("Evaluation", "Hit-rate @ K vs most-popular baseline — coming in S6."),
-)
 
 
 def render_explore_tab() -> None:
@@ -1393,8 +1539,154 @@ def render_recommend_tab() -> None:
         )
 
 
+def render_evaluation_tab() -> None:
+    """S6: time-split hit-rate @ K vs most-popular baseline (EVAL-01)."""
+    st.header("Evaluation")
+
+    cleaned_df = st.session_state.get("cleaned_df")
+    if cleaned_df is None:
+        mapped_df = st.session_state.get("mapped_df")
+        if mapped_df is None:
+            st.info(
+                "Upload a file and apply the column mapping above — hit rate "
+                "at K vs the most-popular baseline will appear here."
+            )
+            return
+        cleaned_df, report = _clean_cached(mapped_df)
+        st.session_state["cleaned_df"] = cleaned_df
+        st.session_state["cleaning_report"] = report
+
+    if cleaned_df.empty:
+        st.warning("No valid rows after cleaning — check the column mapping above.")
+        return
+
+    thresholds = st.session_state.get(
+        "thresholds",
+        {
+            "min_support": float(DEFAULT_MIN_SUPPORT),
+            "min_confidence": float(DEFAULT_MIN_CONFIDENCE),
+            "min_lift": float(DEFAULT_MIN_LIFT),
+            "max_len": int(DEFAULT_MAX_LEN),
+        },
+    )
+
+    col_algo, col_frac, col_k, col_freq = st.columns(4)
+    with col_algo:
+        algorithm = st.selectbox(
+            "Train miner", ["apriori", "fpgrowth"], key="eval_algorithm",
+            help="Miner for training-period rules (P6 comparison).",
+        )
+    with col_frac:
+        train_fraction = st.slider(
+            "Train fraction of date range", min_value=0.5, max_value=0.9, step=0.05,
+            value=0.7, format="%.2f", key="eval_train_fraction",
+            help="Earlier fraction trains; the later remainder is the "
+                 "chronological test period (no leakage).",
+        )
+    with col_k:
+        top_k = st.slider(
+            "Top-K", min_value=1, max_value=20, step=1,
+            value=int(RECOMMENDER_DEFAULT_K), key="eval_k",
+        )
+    with col_freq:
+        min_product_frequency = st.number_input(
+            "Min product frequency (train baskets)", min_value=1, step=1, value=5,
+            key="eval_min_product_frequency",
+            help="Rare-product filter for the training basket matrix.",
+        )
+
+    if st.button("Run evaluation", key="eval_run_button"):
+        try:
+            result, info = run_evaluation(
+                cleaned_df,
+                train_fraction=float(train_fraction),
+                k=int(top_k),
+                min_support=thresholds["min_support"],
+                min_confidence=thresholds["min_confidence"],
+                min_lift=thresholds["min_lift"],
+                max_len=thresholds["max_len"],
+                min_product_frequency=int(min_product_frequency),
+                algorithm=algorithm,
+            )
+        except ValueError as exc:
+            st.session_state.pop("eval_result", None)
+            st.session_state.pop("eval_info", None)
+            st.error(f"Evaluation could not run: {exc}")
+            return
+        st.session_state["eval_result"] = result
+        st.session_state["eval_info"] = info
+
+    result = st.session_state.get("eval_result")
+    info = st.session_state.get("eval_info")
+    if result is None or info is None:
+        st.info(
+            "No evaluation yet — set the controls above and click "
+            "**Run evaluation**. Each eligible test basket is evaluated "
+            "leave-one-out, for both the recommender and the baseline. "
+            "On the full UCI file this is ~224k cases and took ~10 minutes "
+            "when measured — raise the train fraction or use a smaller "
+            "file for a quicker run."
+        )
+        return
+
+    current_params = {
+        "train_fraction": float(train_fraction),
+        "k": int(top_k),
+        "min_support": float(thresholds["min_support"]),
+        "min_confidence": float(thresholds["min_confidence"]),
+        "min_lift": float(thresholds["min_lift"]),
+        "max_len": thresholds["max_len"],
+        "min_product_frequency": int(min_product_frequency),
+        "algorithm": algorithm,
+    }
+    if any(info.get(key) != value for key, value in current_params.items()):
+        st.warning(
+            "Controls/thresholds changed since the last evaluation — click "
+            "**Run evaluation** again to refresh."
+        )
+
+    st.caption(
+        f"Train {info['train_period']} ({info['train_rows']:,} rows) → "
+        f"test {info['test_period']} ({info['test_rows']:,} rows), cutoff "
+        f"{info['cutoff']}; {info['train_rules']:,} rules mined on train only "
+        f"({info['algorithm']}, support ≥ {info['min_support']:.3f}, confidence ≥ "
+        f"{info['min_confidence']:.2f}, lift ≥ {info['min_lift']:.1f}) in "
+        f"{info['runtime_s']:.2f} s."
+    )
+
+    counts = evaluation_counts(result)
+    metric_hit, metric_base, metric_baskets, metric_cases = st.columns(4)
+    metric_hit.metric(f"Hit rate @ {result.k}", f"{result.hit_rate_at_k:.1%}")
+    metric_base.metric(
+        f"Baseline hit rate @ {result.k}",
+        f"{(result.baseline_hit_rate_at_k or 0.0):.1%}",
+    )
+    metric_baskets.metric("Eligible test baskets", f"{counts['eligible_baskets']:,}")
+    metric_cases.metric("Leave-one-out cases", f"{counts['cases']:,}")
+
+    if counts["cases"] == 0:
+        st.warning(
+            "No eligible test baskets (each needs ≥2 distinct products) — "
+            "lower the train fraction so more multi-item baskets land in test."
+        )
+        return
+
+    st.plotly_chart(hit_rate_chart(result))
+    delta = result.hit_rate_at_k - (result.baseline_hit_rate_at_k or 0.0)
+    st.caption(
+        f"Rule-based minus baseline hit rate: {delta:+.1%} at K={result.k} on "
+        "this data split. Both rates are computed live here from the cleaned "
+        "data — not illustrative numbers."
+    )
+
+    with st.expander("Per-case details (first 100)"):
+        st.dataframe(
+            format_evaluation_details_for_display(result, build_label_map(cleaned_df))
+        )
+
+
 def render_tabs() -> None:
-    tabs = st.tabs(["Explore", "Rules", "Time Compare", "Recommend", *[name for name, _ in _TAB_PLACEHOLDERS]])
+    tabs = st.tabs(["Explore", "Rules", "Time Compare", "Recommend", "Evaluation"])
     with tabs[0]:
         render_explore_tab()
     with tabs[1]:
@@ -1403,10 +1695,8 @@ def render_tabs() -> None:
         render_time_compare_tab()
     with tabs[3]:
         render_recommend_tab()
-    for tab, (name, message) in zip(tabs[4:], _TAB_PLACEHOLDERS):
-        with tab:
-            st.header(name)
-            st.info(message)
+    with tabs[4]:
+        render_evaluation_tab()
 
 
 # ---------------------------------------------------------------------------
@@ -1438,6 +1728,8 @@ def main() -> None:
         st.session_state.pop("tc_info", None)
         st.session_state.pop("rec_result", None)
         st.session_state.pop("rec_params", None)
+        st.session_state.pop("eval_result", None)
+        st.session_state.pop("eval_info", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "
