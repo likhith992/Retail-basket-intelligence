@@ -17,6 +17,7 @@ APP_PATH = str(Path(__file__).resolve().parent.parent / "src" / "app.py")
 from src.app import (
     DISPLAY_LABELED_COLUMNS,
     DISPLAY_RULE_COLUMNS,
+    DISPLAY_SUGGESTION_COLUMNS,
     LIFECYCLE_ORDER,
     NOT_MAPPED,
     SALES_OVER_TIME_COLUMNS,
@@ -24,12 +25,15 @@ from src.app import (
     basket_size_chart,
     basket_sizes,
     build_label_map,
+    build_recommendations,
     date_bounds,
     format_labeled_rules_for_display,
     format_rules_for_display,
+    format_suggestions_for_display,
     lifecycle_chart,
     lifecycle_counts,
     mine_rules_for_ui,
+    popularity_map,
     read_transaction_file,
     run_time_comparison,
     sales_over_time,
@@ -616,3 +620,141 @@ def test_app_time_compare_tab_after_mapping():
     }
     assert at.session_state["tc_info"]["included_windows"] == 2
     assert {"Stable", "Emerging", "Fading", "Seasonal"} <= {m.label for m in at.metric}
+
+
+# --- Recommend-tab helpers (S5) ---------------------------------------------
+
+def _manual_rules_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "rule_id": ["R-B-A"],
+            "antecedent": [["B"]],
+            "consequent": [["A"]],
+            "support": [0.3333],
+            "confidence": [1.0],
+            "lift": [1.0],
+        }
+    )
+
+
+def test_popularity_map_counts_baskets():
+    # Fixture baskets: A in invoices 1,2,3; B in 1; C in 2.
+    assert popularity_map(make_explore_df()) == {"A": 3.0, "B": 1.0, "C": 1.0}
+    assert popularity_map(make_explore_df().iloc[0:0]) == {}
+
+    df = make_explore_df()
+    df["StockCode"] = df["StockCode"].map({"A": 71053, "B": "85123A", "C": 22423.0})
+    pop = popularity_map(df)
+    assert pop["71053"] == 3.0
+    assert "22423.0" not in pop and "22423" in pop
+
+
+def test_build_recommendations_rule_path():
+    rules, _info = mine_rules_for_ui(
+        make_explore_df(),
+        min_support=0.1, min_confidence=0.5, min_lift=1.0, max_len=3,
+        min_product_frequency=1,
+    )
+    result = build_recommendations(make_explore_df(), rules, ["B"], k=5)
+    assert result["fallback_used"] is False
+    assert [s["product"] for s in result["suggestions"]] == ["A"]
+    explanation = result["suggestions"][0]["explanation"]
+    assert explanation.startswith("Because B are in your cart")
+    assert "Lift: 1.00" in explanation
+
+
+def test_build_recommendations_fallback_when_no_rule_matches():
+    result = build_recommendations(make_explore_df(), _manual_rules_df(), ["C"], k=2)
+    assert result["fallback_used"] is True
+    # Popularity order: A (3 baskets) then B/C tie broken by product code.
+    assert [s["product"] for s in result["suggestions"]] == ["A", "B"]
+    first = result["suggestions"][0]
+    assert first["explanation"] == "Popular item: A."
+    assert first["rule_id"] == ""
+
+
+def test_build_recommendations_empty_cart_uses_fallback():
+    result = build_recommendations(make_explore_df(), None, [], k=1)
+    assert result["fallback_used"] is True
+    assert result["suggestions"][0]["product"] == "A"
+
+
+def test_format_suggestions_for_display():
+    result = {
+        "suggestions": [
+            {
+                "product": "A", "rank": 1, "rule_id": "R-B-A",
+                "antecedent": ["B"], "consequent": ["A"],
+                "support": 1 / 3, "confidence": 1.0, "lift": 1.0,
+                "explanation": "Because B are in your cart, we suggest A. "
+                               "Support: 0.333, Confidence: 1.000, Lift: 1.00.",
+            },
+            {
+                "product": "C", "rank": 2, "rule_id": "",
+                "antecedent": [], "consequent": ["C"],
+                "support": 0.0, "confidence": 0.0, "lift": 0.0,
+                "explanation": "Popular item: C.",
+            },
+        ],
+        "fallback_used": False,
+    }
+    display = format_suggestions_for_display(result, {"A": "Apple"})
+    assert list(display.columns) == list(DISPLAY_SUGGESTION_COLUMNS)
+    assert display.iloc[0]["Suggested product"] == "Apple (A)"
+    assert display.iloc[0]["Support"] == pytest.approx(0.3333)
+    # Fallback placeholders must not masquerade as measured 0.0 metrics.
+    assert display.iloc[1]["Support"] == "—"
+    assert display.iloc[1]["Rule ID"] == "—"
+
+    empty = format_suggestions_for_display({"suggestions": []})
+    assert empty.empty
+    assert list(empty.columns) == list(DISPLAY_SUGGESTION_COLUMNS)
+
+
+def test_app_recommend_tab_rule_and_fallback_paths():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+
+    csv_bytes = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"1001,A,Apple,1,2024-01-01,10.0\n"
+        b"1001,B,Banana,1,2024-01-01,5.0\n"
+        b"1002,A,Apple,1,2024-01-02,10.0\n"
+        b"1003,C,Cherry,1,2024-01-03,2.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
+    at.button[0].click().run()  # Apply column mapping
+    assert not at.exception
+
+    _set_number_input(at, "rules_min_product_frequency", 1)
+    mine_button = next(b for b in at.button if b.label == "Mine rules")
+    mine_button.click().run()
+    assert not at.exception
+
+    def set_cart_and_recommend(codes):
+        cart_widget = next(
+            m for m in at.multiselect if getattr(m, "key", "") == "rec_cart"
+        )
+        cart_widget.set_value(codes).run()
+        assert not at.exception
+        recommend_button = next(b for b in at.button if b.label == "Recommend")
+        recommend_button.click().run()
+        assert not at.exception
+
+    # Rule path: cart A matches mined A->B.
+    set_cart_and_recommend(["A"])
+    result = at.session_state["rec_result"]
+    assert result["fallback_used"] is False
+    assert result["suggestions"][0]["product"] == "B"
+    assert result["suggestions"][0]["explanation"].startswith(
+        "Because A are in your cart"
+    )
+
+    # Fallback path: cart C matches no rule -> most popular (A, 2 baskets).
+    set_cart_and_recommend(["C"])
+    result = at.session_state["rec_result"]
+    assert result["fallback_used"] is True
+    assert result["suggestions"][0]["product"] == "A"
+    assert {"Suggestions", "Source"} <= {m.label for m in at.metric}
