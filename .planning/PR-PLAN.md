@@ -38,8 +38,8 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | L4 | Build Boolean invoice × product basket matrix with aggressive rare-product filtering | `src/basket_matrix.py` | One row per invoice, one Boolean column per product; rare products filtered; memory-aware for 8 GB RAM | L3 | ✅ Complete — Included in PR #3 |
 | L5 | Integrate end-to-end pipeline: cleaning → basket matrix → static mining → rules | `src/data_loading.py`, `src/cleaning.py`, `src/basket_matrix.py`, `src/mining.py` | Full pipeline runs from upload to static Apriori rules without crashing | L4 + P2 | ✅ Complete — PR #11 merged |
 | L6 | Smoke-test data flow; capture before/after row counts for cleaning | `tests/test_cleaning.py`, `data/cleaned_sample.csv` | Data flow verified end-to-end; cleaning stats visible | L5 | ✅ Complete — PR #12 merged |
-| L7 | Integration verification: cleaning → basket matrix → static mining → rules end-to-end smoke test | `tests/test_pipeline.py`, `src/pipeline_integration.py` | End-to-end pipeline smoke test passes; output rules match static Apriori results | L6 + P2 | ⬜ Pending |
-| L8 | Final data quality report: before/after row counts, removed row reasons, StockCode conflict summary | `docs/data_quality_report.md`, `tests/test_data_quality.py` | Data quality report documented; all cleaning steps justified; tests pass | L7 | ⬜ Pending |
+| L7 | Integration verification: cleaning → basket matrix → static mining → rules end-to-end smoke test | `tests/test_pipeline.py`, `src/pipeline_integration.py` | End-to-end pipeline smoke test passes; output rules match static Apriori results | L6 + P2 | ✅ Complete — PR #22 merged |
+| L8 | Final data quality report: before/after row counts, removed row reasons, StockCode conflict summary | `tests/test_pipeline.py`, `docs/data_quality_report.md` | Data quality report documented; all cleaning steps justified; tests pass | L7 | ✅ Complete — PR #22 merged |
 
 **Cross-cutting responsibilities (Likhith):**
 - Owns data ingestion, cleaning, and basket matrix construction
