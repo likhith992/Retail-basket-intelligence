@@ -27,7 +27,7 @@
 | L5 | ✅ Complete | End-to-end pipeline in `src/pipeline_integration.py` + `tests/test_pipeline.py` — merged to main (PR #11) |
 | L6 | ✅ Complete | Smoke tests + before/after row counts in `tests/test_pipeline.py` — merged to main (PR #12) |
 | L7 | ✅ Complete | End-to-end pipeline integration smoke tests in `tests/test_pipeline.py` — merged to main (PRs #21/#22) |
-| L8 | ⬜ Pending | Depends on L7 |
+| L8 | ✅ Complete | Data quality report tests in `tests/test_pipeline.py` — merged to main (PR #22) |
 
 ### Pragathi (P1–P8)
 | Code | Status | Notes |

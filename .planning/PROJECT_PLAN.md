@@ -12,11 +12,11 @@ Turn raw retail invoices into clear, trustworthy decisions about what to sell to
 
 ### Active (v1 / 6-week mini project)
 
-- [ ] **DATA-01**: Generic column mapping for any retail CSV/Excel (invoice, product, date, quantity, price)
-- [ ] **DATA-02**: Cleaning pipeline — remove missing keys, cancelled invoices, non-positive qty/price, duplicates
-- [ ] **MINING-01**: Static Apriori mining with support/confidence/lift; optional FP-Growth comparison
-- [ ] **MINING-02**: Time-aware rule comparison — stable, emerging, fading, seasonal labels across equal-length windows
-- [ ] **REC-01**: Explainable cart recommender — antecedent matching, ranked suggestions, plain-language explanations
+- [x] **DATA-01**: Generic column mapping for any retail CSV/Excel (invoice, product, date, quantity, price)
+- [x] **DATA-02**: Cleaning pipeline — remove missing keys, cancelled invoices, non-positive qty/price, duplicates
+- [x] **MINING-01**: Static Apriori mining with support/confidence/lift; optional FP-Growth comparison
+- [x] **MINING-02**: Time-aware rule comparison — stable, emerging, fading, seasonal labels across equal-length windows
+- [x] **REC-01**: Explainable cart recommender — antecedent matching, ranked suggestions, plain-language explanations
 - [ ] **EVAL-01**: Time-split hit-rate evaluation vs most-popular baseline
 
 ### Deferred from active v1
