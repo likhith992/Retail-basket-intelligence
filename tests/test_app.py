@@ -27,13 +27,17 @@ from src.app import (
     build_label_map,
     build_recommendations,
     date_bounds,
+    evaluation_counts,
+    format_evaluation_details_for_display,
     format_labeled_rules_for_display,
     format_rules_for_display,
     format_suggestions_for_display,
+    hit_rate_chart,
     lifecycle_chart,
     lifecycle_counts,
     mine_rules_for_ui,
     popularity_map,
+    run_evaluation,
     read_transaction_file,
     run_time_comparison,
     sales_over_time,
@@ -758,3 +762,132 @@ def test_app_recommend_tab_rule_and_fallback_paths():
     assert result["fallback_used"] is True
     assert result["suggestions"][0]["product"] == "A"
     assert {"Suggestions", "Source"} <= {m.label for m in at.metric}
+
+
+# --- Evaluation-tab helpers (S6) --------------------------------------------
+
+def make_eval_df() -> pd.DataFrame:
+    """Train (Jan): T1/T2 = {A,B}, T3 = {A,C}. Test (Feb): E1 = {A,B}, E2 = {A,C}."""
+    rows = [
+        ("T1", "A", "Apple", "2024-01-01 09:00:00", 10.0),
+        ("T1", "B", "Banana", "2024-01-01 09:00:00", 5.0),
+        ("T2", "A", "Apple", "2024-01-02 09:00:00", 10.0),
+        ("T2", "B", "Banana", "2024-01-02 09:00:00", 5.0),
+        ("T3", "A", "Apple", "2024-01-03 09:00:00", 10.0),
+        ("T3", "C", "Cherry", "2024-01-03 09:00:00", 2.0),
+        ("E1", "A", "Apple", "2024-02-01 09:00:00", 10.0),
+        ("E1", "B", "Banana", "2024-02-01 09:00:00", 5.0),
+        ("E2", "A", "Apple", "2024-02-02 09:00:00", 10.0),
+        ("E2", "C", "Cherry", "2024-02-02 09:00:00", 2.0),
+    ]
+    return pd.DataFrame(
+        {
+            "InvoiceNo": [r[0] for r in rows],
+            "StockCode": [r[1] for r in rows],
+            "Description": [r[2] for r in rows],
+            "Quantity": [1] * len(rows),
+            "InvoiceDate": [r[3] for r in rows],
+            "UnitPrice": [r[4] for r in rows],
+        }
+    )
+
+
+EVAL_PARAMS = dict(
+    train_fraction=0.5, k=1, min_support=0.1, min_confidence=0.5,
+    min_lift=1.0, max_len=3, min_product_frequency=1,
+)
+
+
+def test_run_evaluation_on_fixture():
+    result, info = run_evaluation(make_eval_df(), **EVAL_PARAMS)
+    # 4 leave-one-out cases; only hiding C from {A,C} misses (both methods).
+    assert result.hit_rate_at_k == pytest.approx(0.75)
+    assert result.baseline_hit_rate_at_k == pytest.approx(0.75)
+    assert evaluation_counts(result) == {
+        "eligible_baskets": 2, "cases": 4, "hits": 3, "baseline_hits": 3,
+    }
+    # Train rules: A->B, B->A, C->A (A->C confidence 1/3 is filtered out).
+    assert info["train_rules"] == 3
+    assert info["train_rows"] == 6
+    assert info["test_rows"] == 4
+
+
+def test_run_evaluation_numeric_stockcodes():
+    df = make_eval_df()
+    df["StockCode"] = df["StockCode"].map({"A": 71053, "B": "85123A", "C": 22423.0})
+    result, _info = run_evaluation(df, **EVAL_PARAMS)
+    assert result.hit_rate_at_k == pytest.approx(0.75)
+    hidden = {d["hidden_item"] for d in result.details}
+    assert hidden == {"71053", "85123A", "22423"}
+
+
+def test_run_evaluation_unparseable_dates_raise():
+    df = make_eval_df()
+    df["InvoiceDate"] = "not-a-date"
+    with pytest.raises(ValueError, match="unparseable"):
+        run_evaluation(df, **EVAL_PARAMS)
+
+
+def test_hit_rate_chart_and_details_display():
+    result, _info = run_evaluation(make_eval_df(), **EVAL_PARAMS)
+
+    fig = hit_rate_chart(result)
+    assert len(fig.data) == 1
+    assert list(fig.data[0].y) == pytest.approx([0.75, 0.75])
+
+    labels = {"A": "Apple", "B": "Banana", "C": "Cherry"}
+    display = format_evaluation_details_for_display(result, labels, limit=2)
+    assert len(display) == 2
+    assert display.iloc[0]["Invoice"] == "E1"
+    assert display.iloc[0]["Hidden item"] == "Apple (A)"
+    assert display.iloc[0]["Rule hit"] == "Yes"
+
+    full = format_evaluation_details_for_display(result, labels)
+    assert len(full) == 4
+    assert set(full["Rule hit"]) == {"Yes", "No"}
+
+
+def _set_slider(at, key, value):
+    widget = next(s for s in at.slider if getattr(s, "key", "") == key)
+    widget.set_value(value).run()
+    assert not at.exception
+
+
+def test_app_evaluation_tab_after_mapping():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+
+    csv_bytes = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"T1,A,Apple,1,2024-01-01,10.0\n"
+        b"T1,B,Banana,1,2024-01-01,5.0\n"
+        b"T2,A,Apple,1,2024-01-02,10.0\n"
+        b"T2,B,Banana,1,2024-01-02,5.0\n"
+        b"T3,A,Apple,1,2024-01-03,10.0\n"
+        b"T3,C,Cherry,1,2024-01-03,2.0\n"
+        b"E1,A,Apple,1,2024-02-01,10.0\n"
+        b"E1,B,Banana,1,2024-02-01,5.0\n"
+        b"E2,A,Apple,1,2024-02-02,10.0\n"
+        b"E2,C,Cherry,1,2024-02-02,2.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
+    at.button[0].click().run()  # Apply column mapping
+    assert not at.exception
+
+    _set_slider(at, "eval_train_fraction", 0.5)
+    _set_slider(at, "eval_k", 1)
+    _set_number_input(at, "eval_min_product_frequency", 1)
+
+    run_button = next(b for b in at.button if b.label == "Run evaluation")
+    run_button.click().run()
+    assert not at.exception
+
+    result = at.session_state["eval_result"]
+    assert result.hit_rate_at_k == pytest.approx(0.75)
+    assert result.baseline_hit_rate_at_k == pytest.approx(0.75)
+    assert result.n_eligible_baskets == 2
+    assert at.session_state["eval_info"]["train_rules"] == 3
+    assert {"Hit rate @ 1", "Baseline hit rate @ 1",
+            "Eligible test baskets", "Leave-one-out cases"} <= {m.label for m in at.metric}
