@@ -1,5 +1,5 @@
 """
-Time-split holdout for hit-rate evaluation (K5).
+Time-split holdout for hit-rate evaluation (K5-K7).
 
 Splits cleaned retail transactions into a training period (earlier) and a
 test period (later), enforcing that no future data leaks into training.
@@ -19,7 +19,7 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
@@ -35,7 +35,7 @@ from src.mining import (
     rules_to_records,
     validate_thresholds,
 )
-from src.recommender import validate_rules
+from src.recommender import DEFAULT_K, recommend, validate_rules
 
 
 @dataclass
@@ -62,6 +62,23 @@ class HoldoutResult:
     split: TimeSplit
     rules: pd.DataFrame
     records: list[dict[str, Any]]
+
+
+@dataclass
+class HitRateResult:
+    """Result of a hit-rate @ K evaluation (K6).
+
+    ``baseline_hit_rate_at_k`` is left as ``None`` by K6 and filled in by K7.
+    """
+
+    train_period: str
+    test_period: str
+    k: int
+    hit_rate_at_k: float
+    baseline_hit_rate_at_k: float | None
+    n_eligible_baskets: int
+    n_hits: int
+    details: list[dict[str, Any]] = field(default_factory=list)
 
 
 def split_train_test(
@@ -356,10 +373,133 @@ def build_holdout(
     )
 
 
+def _validate_k(k: Any) -> int:
+    """Return ``k`` as a positive integer or raise ``ValueError``."""
+    if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+        raise ValueError("k must be a positive integer")
+    return k
+
+
+def _popularity_from_train(train_df: pd.DataFrame) -> dict[str, float]:
+    """
+    StockCode → number of distinct training baskets containing it.
+
+    These are the fallback popularity scores computed from the training
+    period only, so no test information leaks into them.
+    """
+    if train_df.empty or not {"InvoiceNo", "StockCode"} <= set(train_df.columns):
+        return {}
+    counts = (
+        train_df.groupby("StockCode")["InvoiceNo"]
+        .nunique()
+        .astype(float)
+    )
+    return {str(code): float(score) for code, score in counts.items()}
+
+
+def compute_hit_rate_at_k(
+    holdout: HoldoutResult,
+    *,
+    k: int = DEFAULT_K,
+) -> HitRateResult:
+    """
+    Compute hit rate @ K (K6).
+
+    For each eligible test basket — a basket holding two or more distinct
+    products — every product is held out once (leave-one-out). The remaining
+    products form the cart, and :func:`src.recommender.recommend` is asked
+    for the top-``k`` suggestions using the rules mined on the training
+    period plus train-only popularity for the cold-start fallback. A hit is
+    counted when the held-out product appears in the suggestions.
+
+    ``hit_rate_at_k`` is ``n_hits / n_cases`` where ``n_cases`` is the total
+    number of leave-one-out evaluations. When no basket is eligible, the hit
+    rate is ``0.0``.
+
+    Parameters
+    ----------
+    holdout : HoldoutResult
+        Output of :func:`build_holdout` (K5). The test frame supplies the
+        baskets; the records supply the train rules.
+    k : int, optional
+        Number of top suggestions, by default :data:`DEFAULT_K`.
+
+    Returns
+    -------
+    HitRateResult
+        ``hit_rate_at_k``, ``baseline_hit_rate_at_k`` (``None`` until K7),
+        eligible-basket and hit counts, and per-case details.
+
+    Raises
+    ------
+    ValueError
+        If ``holdout`` is not a :class:`HoldoutResult` or ``k`` is invalid.
+    """
+    if not isinstance(holdout, HoldoutResult):
+        raise ValueError("holdout must be a HoldoutResult")
+    _validate_k(k)
+
+    test_df = holdout.split.test
+    records = holdout.records
+    popularity = _popularity_from_train(holdout.split.train)
+
+    n_eligible_baskets = 0
+    n_cases = 0
+    n_hits = 0
+    details: list[dict[str, Any]] = []
+
+    for _invoice, basket in test_df.groupby("InvoiceNo"):
+        products = list(
+            dict.fromkeys(str(code) for code in basket["StockCode"].tolist())
+        )
+        if len(products) < 2:
+            continue  # not eligible: hiding one item would leave an empty cart
+        n_eligible_baskets += 1
+
+        for hidden_item in products:
+            cart = [p for p in products if p != hidden_item]
+            result = recommend(
+                cart,
+                records,
+                k=k,
+                popularity=popularity,
+            )
+            recommended = [suggestion["product"] for suggestion in result["suggestions"]]
+            hit = hidden_item in recommended
+
+            n_cases += 1
+            if hit:
+                n_hits += 1
+            details.append(
+                {
+                    "invoice": str(_invoice),
+                    "hidden_item": hidden_item,
+                    "cart": cart,
+                    "recommended": recommended,
+                    "hit": bool(hit),
+                }
+            )
+
+    hit_rate_at_k = (n_hits / n_cases) if n_cases else 0.0
+
+    return HitRateResult(
+        train_period=holdout.split.train_period,
+        test_period=holdout.split.test_period,
+        k=k,
+        hit_rate_at_k=hit_rate_at_k,
+        baseline_hit_rate_at_k=None,
+        n_eligible_baskets=n_eligible_baskets,
+        n_hits=n_hits,
+        details=details,
+    )
+
+
 __all__ = [
     "TimeSplit",
     "HoldoutResult",
+    "HitRateResult",
     "split_train_test",
     "mine_holdout_rules",
     "build_holdout",
+    "compute_hit_rate_at_k",
 ]

@@ -14,8 +14,10 @@ import pytest
 
 from src.evaluation import (
     HoldoutResult,
+    HitRateResult,
     TimeSplit,
     build_holdout,
+    compute_hit_rate_at_k,
     mine_holdout_rules,
     split_train_test,
 )
@@ -271,3 +273,235 @@ def test_build_holdout_period_strings_are_dates():
 def test_build_holdout_rejects_invalid_fraction():
     with pytest.raises(ValueError, match="train_fraction"):
         build_holdout(make_dated_transactions(), train_fraction=2.0)
+
+
+# ---------------------------------------------------------------------------
+# Helpers for K6 unit tests
+# ---------------------------------------------------------------------------
+
+
+def make_holdout(
+    test_rows: list[dict] | None = None,
+    train_rows: list[dict] | None = None,
+    records: list[dict] | None = None,
+) -> HoldoutResult:
+    """Build a controlled HoldoutResult for hit-rate unit tests.
+
+    ``train_rows`` are used only for popularity scores; an empty train frame
+    means no popularity data (no fallback).
+    """
+    train_df = pd.DataFrame(
+        train_rows or [],
+        columns=["InvoiceNo", "StockCode", "InvoiceDate", "Quantity", "UnitPrice"],
+    )
+    test_df = pd.DataFrame(
+        test_rows or [],
+        columns=["InvoiceNo", "StockCode", "InvoiceDate", "Quantity", "UnitPrice"],
+    )
+    split = TimeSplit(
+        train=train_df,
+        test=test_df,
+        cutoff=pd.Timestamp("2024-01-05"),
+        train_period="2024-01-01 to 2024-01-04",
+        test_period="2024-01-05 to 2024-01-10",
+    )
+    rules_df = pd.DataFrame(
+        records or [],
+        columns=["rule_id", "antecedent", "consequent", "support", "confidence", "lift"],
+    )
+    return HoldoutResult(split=split, rules=rules_df, records=records or [])
+
+
+def make_rule(
+    rule_id: str,
+    antecedent: list[str],
+    consequent: list[str],
+    *,
+    support: float = 1.0,
+    confidence: float = 1.0,
+    lift: float = 2.0,
+) -> dict:
+    return {
+        "rule_id": rule_id,
+        "antecedent": list(antecedent),
+        "consequent": list(consequent),
+        "support": support,
+        "confidence": confidence,
+        "lift": lift,
+    }
+
+
+# ---------------------------------------------------------------------------
+# compute_hit_rate_at_k (K6)
+# ---------------------------------------------------------------------------
+
+
+def test_compute_hit_rate_at_k_all_hits():
+    """Both leave-one-out cases recover the hidden item via rules."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+        ],
+        records=[
+            make_rule("R1", ["TEA"], ["BISCUITS"]),
+            make_rule("R2", ["BISCUITS"], ["TEA"]),
+        ],
+    )
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert isinstance(result, HitRateResult)
+    assert result.n_eligible_baskets == 1
+    assert len(result.details) == 2  # one leave-one-out case per product
+    assert result.n_hits == 2
+    assert result.hit_rate_at_k == 1.0
+    assert result.k == 3
+    assert result.baseline_hit_rate_at_k is None  # filled by K7
+
+
+def test_compute_hit_rate_at_k_no_hits():
+    """No rule matches either held-out item; no popularity data → 0.0."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "MILK", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BREAD", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert result.n_eligible_baskets == 1
+    assert result.n_hits == 0
+    assert result.hit_rate_at_k == 0.0
+
+
+def test_compute_hit_rate_at_k_partial():
+    """One of four leave-one-out cases is a hit."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+            {"InvoiceNo": "E2", "StockCode": "TEA", "InvoiceDate": "2024-01-06", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E2", "StockCode": "MILK", "InvoiceDate": "2024-01-06", "Quantity": 1, "UnitPrice": 2.0},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert result.n_eligible_baskets == 2
+    assert len(result.details) == 4  # two baskets × two products
+    assert result.n_hits == 1
+    assert result.hit_rate_at_k == 0.25
+
+
+def test_compute_hit_rate_at_k_single_item_basket_not_eligible():
+    """A basket with one product cannot hide one and keep a cart."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert result.n_eligible_baskets == 0
+    assert len(result.details) == 0
+    assert result.n_hits == 0
+    assert result.hit_rate_at_k == 0.0
+
+
+def test_compute_hit_rate_at_k_empty_test():
+    holdout = make_holdout(test_rows=[], records=[make_rule("R1", ["TEA"], ["BISCUITS"])])
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert result.n_eligible_baskets == 0
+    assert result.hit_rate_at_k == 0.0
+
+
+def test_compute_hit_rate_at_k_respects_k():
+    """With k=1 only the top suggestion is considered."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+            {"InvoiceNo": "E1", "StockCode": "CAKE", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 2.0},
+        ],
+        records=[
+            make_rule("R1", ["TEA"], ["BISCUITS"], lift=2.0),
+            make_rule("R2", ["TEA"], ["CAKE"], lift=1.0),
+        ],
+    )
+    # hide BISCUITS → cart [TEA, CAKE]; CAKE is in the cart so excluded, only
+    # BISCUITS suggested → hit.
+    result = compute_hit_rate_at_k(holdout, k=1)
+    biscuit_case = [d for d in result.details if d["hidden_item"] == "BISCUITS"][0]
+    assert biscuit_case["hit"] is True
+    assert biscuit_case["recommended"] == ["BISCUITS"]
+
+    # hide CAKE → cart [TEA, BISCUITS]; BISCUITS is in the cart so excluded,
+    # only CAKE suggested → hit.
+    cake_case = [d for d in result.details if d["hidden_item"] == "CAKE"][0]
+    assert cake_case["hit"] is True
+    assert cake_case["recommended"] == ["CAKE"]
+
+    # hide TEA → cart [BISCUITS, CAKE]; no rule has TEA in the cart → no hit.
+    tea_case = [d for d in result.details if d["hidden_item"] == "TEA"][0]
+    assert tea_case["hit"] is False
+    assert tea_case["recommended"] == []
+
+    assert len(result.details) == 3  # one leave-one-out case per product
+    assert result.n_hits == 2
+    assert result.hit_rate_at_k == pytest.approx(2 / 3)  # 2 hits / 3 cases
+
+
+def test_compute_hit_rate_at_k_period_strings_carried_over():
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    result = compute_hit_rate_at_k(holdout, k=3)
+
+    assert result.train_period == "2024-01-01 to 2024-01-04"
+    assert result.test_period == "2024-01-05 to 2024-01-10"
+
+
+def test_compute_hit_rate_at_k_rejects_bad_holdout():
+    with pytest.raises(ValueError, match="HoldoutResult"):
+        compute_hit_rate_at_k("not a holdout", k=3)  # type: ignore[arg-type]
+
+
+def test_compute_hit_rate_at_k_rejects_bad_k():
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        compute_hit_rate_at_k(holdout, k=0)
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        compute_hit_rate_at_k(holdout, k=True)
+
+
+# ---------------------------------------------------------------------------
+# Integration: build_holdout + compute_hit_rate_at_k
+# ---------------------------------------------------------------------------
+
+
+def test_holdout_then_hit_rate_integration():
+    """End-to-end: split, mine on train, compute hit rate on test."""
+    df = make_dated_transactions()
+    holdout = build_holdout(df, train_fraction=0.7, min_product_frequency=1)
+    result = compute_hit_rate_at_k(holdout, k=5)
+
+    assert isinstance(result, HitRateResult)
+    assert 0.0 <= result.hit_rate_at_k <= 1.0
+    assert result.k == 5
+    assert result.baseline_hit_rate_at_k is None
+    assert result.n_eligible_baskets >= 1
+    assert len(result.details) >= result.n_eligible_baskets
+

@@ -77,7 +77,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | K3 | Rank candidates by lift or confidence; generate explanation sentence per suggestion | `src/recommender.py`, `tests/test_recommender.py` | Suggestions ranked; explanation sentence built from real rule metrics | P6 | ✅ Complete — merged via PR #23 |
 | K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py`, `tests/test_recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ✅ Complete — `feat/khushi` (PR #24 open, awaiting review); neutral non-rule Suggestion fields documented in contract §3.4 |
 | K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ✅ Complete — `feat/khushi` (PR #25 open, awaiting review); uses P2/P3 on main (P7 cache not required for core split) |
-| K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py` | Hit rate @ K computed correctly | K5 | ⬜ Pending |
+| K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py`, `tests/test_evaluation.py` | Hit rate @ K computed correctly | K5 | ✅ Complete — `feat/khushi` (PR pending review); leave-one-out per eligible basket |
 | K7 | Compare hit rate @ K vs most-popular-products baseline | `src/evaluation.py` | Baseline comparison computed; results documented (illustrative only unless computed) | K6 | ⬜ Pending |
 | K8 | Unit-test recommender logic with rule fixtures | `tests/test_recommender.py` | All recommender unit tests pass | K4 | ⬜ Pending |
 
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-10 — L1–L7, P1–P6, K1–K5, S1–S5 complete/merged (through PR #25); P7 ready; P8, L8, K6–K8, S6–S10 next.*
+*Last updated: 2026-12-10 — L1–L7, P1–P6, K1–K6, S1–S5 complete/merged (through PR #27); P7 ready; P8, L8, K7–K8, S6–S10 next.*
