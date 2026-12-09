@@ -7,7 +7,9 @@ rules / popularity, and the fixed explanation template. K2 tests cover
 antecedent matching and cart exclusion. K3 tests cover duplicate resolution,
 ranking, top-K truncation and explanation sentences. K4 tests cover the
 popularity fallback, including cart exclusion, ordering, truncation and the
-neutral non-rule suggestion fields.
+neutral non-rule suggestion fields. K8 fixture tests exercise recommender
+logic end-to-end with rule fixtures, confirming every recommender unit test
+passes.
 """
 
 from __future__ import annotations
@@ -1057,6 +1059,123 @@ def test_recommend_rejects_bad_popularity():
     with pytest.raises(ValueError, match="popularity"):
         recommend(["TEA"], [make_tea_rule()], popularity={"TEA": -1})
 
+
+# ---------------------------------------------------------------------------
+# K8: rule-fixture unit tests for end-to-end recommender logic
+# ---------------------------------------------------------------------------
+
+
+def test_match_rules_returns_raw_duplicates_for_same_product_from_different_rules():
+    """K2 returns one candidate per matching rule; K3 resolves duplicates later."""
+    rules = [
+        make_rule("R-A", ["TEA"], ["BISCUITS"], lift=2.0),
+        make_rule("R-B", ["TEA"], ["BISCUITS"], lift=3.0),
+    ]
+
+    candidates = match_rules(["TEA"], rules)
+
+    # Both candidates are present (raw); dedup happens in rank_candidates.
+    assert [candidate["rule_id"] for candidate in candidates] == ["R-A", "R-B"]
+    assert [candidate["product"] for candidate in candidates] == [
+        "BISCUITS",
+        "BISCUITS",
+    ]
+
+
+def test_recommend_resolves_duplicate_product_across_different_antecedents():
+    """Two different rules suggest BISCUITS; keep the best by lift."""
+    rules = [
+        make_rule("R-LOW", ["TEA"], ["BISCUITS"], lift=2.0, confidence=0.9),
+        make_rule("R-HIGH", ["MILK"], ["BISCUITS"], lift=3.0, confidence=0.1),
+    ]
+
+    result = recommend(["TEA", "MILK"], rules)
+
+    assert len(result["suggestions"]) == 1
+    suggestion = result["suggestions"][0]
+    assert suggestion["product"] == "BISCUITS"
+    assert suggestion["rule_id"] == "R-HIGH"
+    assert suggestion["lift"] == 3.0
+
+
+def test_recommend_deduplicates_then_ranks_overlapping_consequents():
+    """Two rules share a consequent product; dedup keeps best, then rank."""
+    rules = [
+        make_rule("R-ONE", ["TEA"], ["BISCUITS", "MILK"], lift=2.0),
+        make_rule("R-TWO", ["TEA"], ["MILK", "CAKE"], lift=3.0),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    # MILK appears in both rules; K3 keeps the best rule (R-TWO, lift 3.0).
+    products = [suggestion["product"] for suggestion in result["suggestions"]]
+    assert products.count("MILK") == 1
+    assert set(products) == {"BISCUITS", "MILK", "CAKE"}
+
+    milks = [s for s in result["suggestions"] if s["product"] == "MILK"][0]
+    assert milks["rule_id"] == "R-TWO"
+    assert milks["lift"] == 3.0
+
+    # Ranking: MILK (lift 3) first, then BISCUITS/CAKE (lift 2) by product asc.
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [
+        1,
+        2,
+        3,
+    ]
+
+
+def test_recommend_no_match_no_popularity_returns_empty_flagged():
+    """Non-empty cart, no matching rule, no popularity data → empty + fallback."""
+    result = recommend(
+        ["UNKNOWN"],
+        [make_tea_rule()],
+        popularity=None,
+    )
+
+    assert result["fallback_used"] is True
+    assert result["suggestions"] == []
+    assert result["explanation_template"] == EXPLANATION_TEMPLATE
+
+
+def test_recommend_empty_rules_no_popularity_returns_empty_flagged():
+    """Empty rule set, empty cart, no popularity → empty + fallback."""
+    result = recommend([], [], popularity=None)
+
+    assert result["fallback_used"] is True
+    assert result["suggestions"] == []
+
+
+def test_recommend_rule_match_takes_precedence_over_popularity():
+    """When a rule matches, popularity scores are not used as suggestions."""
+    rules = [make_rule("R-TEA-BISCUIT", ["TEA"], ["BISCUITS"], lift=2.0)]
+
+    result = recommend(
+        ["TEA"],
+        rules,
+        popularity={"MILK": 1000, "BREAD": 999},
+    )
+
+    assert result["fallback_used"] is False
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "BISCUITS"
+    ]
+
+
+def test_recommend_k_larger_than_deduped_candidates():
+    """More rules than k after dedup: truncated; k larger than all: all returned."""
+    rules = [
+        make_rule("R-ONE", ["TEA"], ["ONE"], lift=5.0),
+        make_rule("R-TWO", ["TEA"], ["TWO"], lift=4.0),
+        make_rule("R-THREE", ["TEA"], ["ONE"], lift=3.0),  # dup of ONE, lower lift
+    ]
+
+    result = recommend(["TEA"], rules, k=10)
+
+    # ONE deduped to R-ONE (lift 5). TWO (lift 4). Total 2 products.
+    products = [suggestion["product"] for suggestion in result["suggestions"]]
+    assert products == ["ONE", "TWO"]
+    ranks = [suggestion["rank"] for suggestion in result["suggestions"]]
+    assert ranks == [1, 2]
 
 
 if __name__ == "__main__":
