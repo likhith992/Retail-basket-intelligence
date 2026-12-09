@@ -57,7 +57,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ✅ Complete — merged (PR #14) |
 | P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py`, `tests/test_time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ✅ Complete — merged (PR #16); window `min_support=0.025` |
 | P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py`, `tests/test_time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ✅ Complete — merged (PR #18) |
-| P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `src/time_compare.py`, `tests/test_mining.py`, `tests/test_time_compare.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ✅ Complete — `feat/pragathi` (local, PR pending); Apriori remains default |
+| P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `src/time_compare.py`, `tests/test_mining.py`, `tests/test_time_compare.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ✅ Complete — PR #19 open, awaiting review; Apriori remains default |
 | P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json` | Precomputed rules loadable via cache; app loads precomputed rules instead of mining live | P6 | ⬜ Ready — P6 complete, can start |
 | P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ⬜ Pending |
 
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 - L1-L6, P1-P5, K1-K2 complete and merged (PRs #8-#18); P6 implemented locally with optional FP-Growth and measured runtime comparison.*
+*Last updated: 2026-12-09 - L1-L6, P1-P5, K1-K2 complete and merged (PRs #8-#18); P6 optional FP-Growth comparison is in PR #19.*
