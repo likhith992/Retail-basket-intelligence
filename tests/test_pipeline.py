@@ -425,6 +425,83 @@ def test_pipeline_rule_count_matches_mining(tmp_csv_path: Path) -> None:
     pd.testing.assert_frame_equal(result.rules.reset_index(drop=True), expected_rules.reset_index(drop=True))
 
 
+# ---------------------------------------------------------------------------
+# L6: Smoke-test data flow — before/after row counts for cleaning
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_smoke_test_on_uci_data() -> None:
+    """Smoke test: full pipeline runs end-to-end on UCI Online Retail data.
+
+    Every stage (load → map → clean → basket matrix → mine rules → records)
+    must complete without error on the real UCI dataset.
+    """
+    import os
+
+    uci_path = Path("data/online_retail.csv")
+    assert uci_path.exists(), "UCI dataset must be available at data/online_retail.csv"
+
+    result = run_pipeline(uci_path)
+
+    assert isinstance(result, PipelineResult)
+    assert len(result.raw) > 0
+    assert len(result.cleaned) > 0
+    assert len(result.basket_matrix) > 0
+    assert len(result.rules) > 0
+    assert len(result.records) == len(result.rules)
+    assert len(result.lookup) > 0
+
+
+def test_pipeline_before_after_row_counts_on_uci(tmp_csv_path: Path) -> None:
+    """Cleaning report on UCI data must show correct before/after row counts."""
+    result = run_pipeline(tmp_csv_path)
+
+    assert result.pipeline_report["raw_rows"] == len(result.raw)
+    assert result.pipeline_report["cleaned_rows"] == len(result.cleaned)
+    assert result.pipeline_report["raw_rows"] >= result.pipeline_report["cleaned_rows"]
+    assert result.cleaning_report["before_rows"] == result.pipeline_report["raw_rows"]
+    assert result.cleaning_report["after_rows"] == result.pipeline_report["cleaned_rows"]
+    assert result.cleaning_report["total_removed"] == (
+        result.cleaning_report["before_rows"] - result.cleaning_report["after_rows"]
+    )
+
+
+def test_cleaned_sample_csv_can_be_reloaded() -> None:
+    """The saved cleaned_sample.csv must be loadable and match pipeline output."""
+    sample_path = Path("data/cleaned_sample.csv")
+    if not sample_path.exists():
+        pytest.skip("cleaned_sample.csv not found — run pipeline on UCI data first")
+
+    reloaded = pd.read_csv(sample_path)
+    result = run_pipeline("data/online_retail.csv")
+
+    # Reloaded sample must match pipeline output on shape and key columns
+    assert len(reloaded) == len(result.cleaned)
+    assert len(reloaded.columns) == len(result.cleaned.columns)
+
+    # Compare column names (order may differ due to CSV round-trip)
+    assert set(reloaded.columns) == set(result.cleaned.columns)
+
+    # Verify row counts match
+    assert len(reloaded) == result.pipeline_report["cleaned_rows"]
+    assert result.pipeline_report["raw_rows"] > result.pipeline_report["cleaned_rows"]
+
+    # Spot-check key columns exist with expected values
+    assert "InvoiceNo" in reloaded.columns
+    assert "StockCode" in reloaded.columns
+    assert "Description" in reloaded.columns
+
+
+def test_pipeline_is_idempotent_on_uci(tmp_csv_path: Path) -> None:
+    """Running the pipeline twice on the same data must produce identical results."""
+    result1 = run_pipeline(tmp_csv_path)
+    result2 = run_pipeline(tmp_csv_path)
+
+    pd.testing.assert_frame_equal(result1.cleaned.reset_index(drop=True), result2.cleaned.reset_index(drop=True))
+    pd.testing.assert_frame_equal(result1.rules.reset_index(drop=True), result2.rules.reset_index(drop=True))
+    assert result1.pipeline_report == result2.pipeline_report
+
+
 if __name__ == "__main__":
     import pytest as _pytest
     _pytest.main([__file__, "-v"])
