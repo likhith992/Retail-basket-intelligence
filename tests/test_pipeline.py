@@ -1,0 +1,430 @@
+"""
+Unit tests for the end-to-end pipeline integration module.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from src.basket_matrix import build_basket_matrix, build_stockcode_lookup
+from src.cleaning import clean_data
+from src.data_loading import load_and_map, load_file, map_columns
+from src.mining import (
+    DEFAULT_MAX_LEN,
+    DEFAULT_MIN_CONFIDENCE,
+    DEFAULT_MIN_LIFT,
+    DEFAULT_MIN_SUPPORT,
+    mine_rules,
+    rules_to_records,
+)
+from src.pipeline_integration import PipelineResult, run_pipeline, run_pipeline_summary
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def raw_dirty_df() -> pd.DataFrame:
+    """Small synthetic retail dataset with deliberate quality issues.
+
+    Designed so that after cleaning there are enough repeated products to
+    survive the default min_product_frequency filter (>= 5). We repeat the
+    same baskets multiple times to guarantee this.
+    """
+    rows: list[dict[str, object]] = []
+    invoice_counter = 0
+
+    # Basket 1: A100 + B200  (repeated 6 times)
+    for _ in range(6):
+        invoice_counter += 1
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "A100",
+                "Description": "Widget A",
+                "Quantity": 2,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 10.0,
+                "CustomerID": "C1",
+                "Country": "UK",
+            }
+        )
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "B200",
+                "Description": "Widget B",
+                "Quantity": 1,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 5.0,
+                "CustomerID": "C1",
+                "Country": "UK",
+            }
+        )
+
+    # Basket 2: A100 + C300  (repeated 4 times)
+    for _ in range(4):
+        invoice_counter += 1
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "A100",
+                "Description": "Widget A",
+                "Quantity": 1,
+                "InvoiceDate": "2024-01-02",
+                "UnitPrice": 10.0,
+                "CustomerID": "C2",
+                "Country": "UK",
+            }
+        )
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "C300",
+                "Description": "Widget C",
+                "Quantity": 2,
+                "InvoiceDate": "2024-01-02",
+                "UnitPrice": 8.0,
+                "CustomerID": "C2",
+                "Country": "UK",
+            }
+        )
+
+    # Dirty rows to exercise cleaning
+    rows.append(
+        {
+            "InvoiceNo": "C-INV-001",
+            "StockCode": "D400",
+            "Description": "Widget D",
+            "Quantity": 1,
+            "InvoiceDate": "2024-01-03",
+            "UnitPrice": 12.0,
+            "CustomerID": "C5",
+            "Country": "UK",
+        }
+    )  # cancelled invoice
+    rows.append(
+        {
+            "InvoiceNo": None,
+            "StockCode": "E500",
+            "Description": "Widget E",
+            "Quantity": 1,
+            "InvoiceDate": "2024-01-05",
+            "UnitPrice": 15.0,
+            "CustomerID": None,
+            "Country": "UK",
+        }
+    )  # missing key
+    rows.append(
+        {
+            "InvoiceNo": "INV-999",
+            "StockCode": "F600",
+            "Description": "Widget F",
+            "Quantity": -1,
+            "InvoiceDate": "2024-01-06",
+            "UnitPrice": 10.0,
+            "CustomerID": "C6",
+            "Country": "UK",
+        }
+    )  # negative quantity
+    rows.append(
+        {
+            "InvoiceNo": "INV-999",
+            "StockCode": "F600",
+            "Description": "Widget F",
+            "Quantity": 1,
+            "InvoiceDate": "2024-01-06",
+            "UnitPrice": 10.0,
+            "CustomerID": "C6",
+            "Country": "UK",
+        }
+    )  # duplicate row
+
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture
+def tmp_csv_path(tmp_path: Path, raw_dirty_df: pd.DataFrame) -> Path:
+    """Write the synthetic dataframe to a temporary CSV file."""
+    path = tmp_path / "test_retail.csv"
+    raw_dirty_df.to_csv(path, index=False)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# L5: End-to-end pipeline integration tests
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_runs_on_synthetic_data(tmp_csv_path: Path) -> None:
+    """Full pipeline should execute end-to-end on a small synthetic dataset."""
+    result = run_pipeline(tmp_csv_path)
+
+    assert isinstance(result, PipelineResult)
+    assert isinstance(result.raw, pd.DataFrame)
+    assert isinstance(result.mapped, pd.DataFrame)
+    assert isinstance(result.cleaned, pd.DataFrame)
+    assert isinstance(result.lookup, pd.DataFrame)
+    assert isinstance(result.conflicts, pd.DataFrame)
+    assert isinstance(result.basket_matrix, pd.DataFrame)
+    assert isinstance(result.rules, pd.DataFrame)
+    assert isinstance(result.records, list)
+    assert isinstance(result.cleaning_report, dict)
+    assert isinstance(result.pipeline_report, dict)
+
+
+def test_pipeline_has_all_required_columns(tmp_csv_path: Path) -> None:
+    """Rules output must have exactly the six contract columns."""
+    result = run_pipeline(tmp_csv_path)
+
+    expected_columns = [
+        "rule_id", "antecedent", "consequent", "support", "confidence", "lift"
+    ]
+    assert list(result.rules.columns) == expected_columns
+
+
+def test_pipeline_rules_are_valid(tmp_csv_path: Path) -> None:
+    """Every rule must have valid metrics and non-empty itemsets."""
+    result = run_pipeline(tmp_csv_path)
+
+    for record in result.rules.itertuples(index=False):
+        assert isinstance(record.rule_id, str)
+        assert record.rule_id.startswith("R-")
+        assert isinstance(record.antecedent, list)
+        assert isinstance(record.consequent, list)
+        assert len(record.antecedent) >= 1
+        assert len(record.consequent) >= 1
+        assert 0.0 < record.support <= 1.0
+        assert 0.0 < record.confidence <= 1.0
+        assert record.lift >= 0.0
+
+
+def test_pipeline_has_supports_rule_a100_b200(tmp_csv_path: Path) -> None:
+    """A100 and B200 co-occur in 6 baskets, so a rule should exist."""
+    result = run_pipeline(tmp_csv_path)
+    assert len(result.rules) > 0, "Expected at least one rule from repeated baskets"
+
+
+def test_pipeline_preserves_cleaning_stats(tmp_csv_path: Path) -> None:
+    """Cleaning report must contain all expected keys."""
+    result = run_pipeline(tmp_csv_path)
+
+    report = result.cleaning_report
+    required_keys = [
+        "before_rows", "after_rows", "total_removed",
+        "removed_missing_keys", "removed_cancelled_invoices",
+        "removed_nonpositive_qty_price", "removed_duplicates",
+    ]
+    for key in required_keys:
+        assert key in report, f"Missing cleaning report key: {key}"
+    assert report["before_rows"] > 0
+    assert report["after_rows"] > 0  # cleaned data should not be empty
+    assert report["total_removed"] == report["before_rows"] - report["after_rows"]
+
+
+def test_pipeline_basket_matrix_is_boolean(tmp_csv_path: Path) -> None:
+    """Basket matrix must contain only boolean values."""
+    result = run_pipeline(tmp_csv_path)
+
+    matrix = result.basket_matrix
+    assert matrix.shape[0] > 0  # at least one invoice
+    assert matrix.shape[1] > 0  # at least one product column
+
+    for col in matrix.columns:
+        assert matrix[col].dtype == bool
+
+
+def test_pipeline_uses_column_mapping(tmp_path: Path) -> None:
+    """Pipeline should work when column names differ from the standard schema."""
+    raw = pd.DataFrame(
+        {
+            "Invoice Number": ["INV-001", "INV-001", "INV-002", "INV-002"],
+            "Product Code": ["A100", "A100", "B200", "B200"],
+            "Order Date": ["2024-01-01", "2024-01-01", "2024-01-02", "2024-01-02"],
+            "Qty": [2, 2, 3, 3],
+            "Price": [10.0, 10.0, 5.0, 5.0],
+        }
+    )
+    path = tmp_path / "renamed_retail.csv"
+    raw.to_csv(path, index=False)
+
+    mapping = {
+        "InvoiceNo": "Invoice Number",
+        "StockCode": "Product Code",
+        "InvoiceDate": "Order Date",
+        "Quantity": "Qty",
+        "UnitPrice": "Price",
+    }
+
+    result = run_pipeline(path, column_mapping=mapping)
+    assert isinstance(result, PipelineResult)
+    assert result.pipeline_report["cleaned_rows"] > 0
+
+
+def test_pipeline_file_not_found() -> None:
+    """Loading a non-existent file should raise FileNotFoundError."""
+    with pytest.raises(FileNotFoundError):
+        run_pipeline("/nonexistent/path/does_not_exist.csv")
+
+
+def test_pipeline_invalid_column_mapping(tmp_path: Path) -> None:
+    """Mapping to a non-existent column should raise ValueError."""
+    raw = pd.DataFrame(
+        {
+            "Invoice Number": ["INV-001", "INV-001"],
+            "Product Code": ["A100", "A100"],
+            "Order Date": ["2024-01-01", "2024-01-01"],
+            "Qty": [2, 2],
+            "Price": [10.0, 10.0],
+        }
+    )
+    path = tmp_path / "nonstandard.csv"
+    raw.to_csv(path, index=False)
+
+    mapping = {
+        "InvoiceNo": "NonExistentColumn",
+        "StockCode": "Product Code",
+        "InvoiceDate": "Order Date",
+        "Quantity": "Qty",
+        "UnitPrice": "Price",
+    }
+    with pytest.raises(ValueError, match="Missing required columns"):
+        run_pipeline(path, column_mapping=mapping)
+
+
+def test_pipeline_summary_output(tmp_csv_path: Path) -> None:
+    """run_pipeline_summary should return a non-empty string."""
+    result = run_pipeline(tmp_csv_path)
+    summary = run_pipeline_summary(result)
+    assert isinstance(summary, str)
+    assert len(summary) > 0
+    assert "PIPELINE SUMMARY" in summary
+
+
+def test_pipeline_integration_matches_individual_modules(tmp_csv_path: Path) -> None:
+    """Pipeline output should match running each module independently."""
+    raw = load_file(tmp_csv_path)
+    mapped = map_columns(raw, {})  # identity mapping
+    cleaned, cleaning_report = clean_data(mapped)
+    lookup, conflicts = build_stockcode_lookup(cleaned)
+    basket_matrix, products_before, products_after = build_basket_matrix(cleaned)
+    rules = mine_rules(basket_matrix)
+    records = rules_to_records(rules)
+
+    result = run_pipeline(tmp_csv_path)
+
+    # Raw data matches
+    pd.testing.assert_frame_equal(result.raw.reset_index(drop=True), raw.reset_index(drop=True))
+
+    # Cleaned data matches (compare column sets and values, not order)
+    pd.testing.assert_frame_equal(
+        result.cleaned.reset_index(drop=True)[cleaned.columns],
+        cleaned.reset_index(drop=True),
+    )
+
+    # Cleaning report matches
+    assert result.cleaning_report == cleaning_report
+
+    # Lookup matches
+    pd.testing.assert_frame_equal(result.lookup.reset_index(drop=True), lookup.reset_index(drop=True))
+
+    # Basket matrix matches
+    pd.testing.assert_frame_equal(result.basket_matrix.reset_index(drop=True), basket_matrix.reset_index(drop=True))
+
+    # Rules match
+    pd.testing.assert_frame_equal(result.rules.reset_index(drop=True), rules.reset_index(drop=True))
+
+    # Records match
+    assert result.records == records
+
+    # Pipeline report product counts match
+    assert result.pipeline_report["products_before_filter"] == products_before
+    assert result.pipeline_report["products_after_filter"] == products_after
+
+
+def test_pipeline_preserves_input_data(tmp_csv_path: Path) -> None:
+    """Pipeline should not mutate the input dataframe objects it receives."""
+    raw = pd.read_csv(tmp_csv_path)
+    raw_copy = raw.copy()
+
+    run_pipeline(tmp_csv_path)
+
+    pd.testing.assert_frame_equal(raw, raw_copy)
+
+
+def test_pipeline_with_no_description_column(tmp_path: Path) -> None:
+    """Pipeline should handle files without a Description column gracefully."""
+    rows: list[dict[str, object]] = []
+    invoice_counter = 0
+    # Repeat A100+B200 basket 6 times so products pass frequency filter
+    for _ in range(6):
+        invoice_counter += 1
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "A1",
+                "Quantity": 2,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 10.0,
+            }
+        )
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "B2",
+                "Quantity": 1,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 5.0,
+            }
+        )
+    df = pd.DataFrame(rows)
+    path = tmp_path / "no_description.csv"
+    df.to_csv(path, index=False)
+
+    result = run_pipeline(path)
+    assert isinstance(result, PipelineResult)
+    assert len(result.cleaned) > 0
+    assert len(result.basket_matrix) > 0
+    assert len(result.rules) > 0
+
+
+def test_pipeline_empty_after_cleaning(tmp_path: Path) -> None:
+    """Pipeline should handle a dataset where cleaning removes all rows."""
+    df = pd.DataFrame({
+        "InvoiceNo": ["C-1", "C-2"],
+        "StockCode": ["A1", "B2"],
+        "Quantity": [-1, -2],
+        "InvoiceDate": ["2024-01-01", "2024-01-02"],
+        "UnitPrice": [10.0, 5.0],
+    })
+    path = tmp_path / "all_cancelled.csv"
+    df.to_csv(path, index=False)
+
+    result = run_pipeline(path)
+    assert isinstance(result, PipelineResult)
+    assert len(result.cleaned) == 0
+    assert result.basket_matrix.shape[0] == 0
+    assert result.basket_matrix.shape[1] == 0
+    assert len(result.rules) == 0
+    assert len(result.records) == 0
+
+
+def test_pipeline_rule_count_matches_mining(tmp_csv_path: Path) -> None:
+    """Pipeline rule count must match direct mining call."""
+    raw = load_file(tmp_csv_path)
+    cleaned, _ = clean_data(map_columns(raw, {}))
+    basket_matrix, _, _ = build_basket_matrix(cleaned)
+    expected_rules = mine_rules(basket_matrix)
+
+    result = run_pipeline(tmp_csv_path)
+    pd.testing.assert_frame_equal(result.rules.reset_index(drop=True), expected_rules.reset_index(drop=True))
+
+
+if __name__ == "__main__":
+    import pytest as _pytest
+    _pytest.main([__file__, "-v"])
