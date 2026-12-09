@@ -15,12 +15,16 @@ import pytest
 APP_PATH = str(Path(__file__).resolve().parent.parent / "src" / "app.py")
 
 from src.app import (
+    DISPLAY_RULE_COLUMNS,
     NOT_MAPPED,
     SALES_OVER_TIME_COLUMNS,
     TOP_PRODUCTS_COLUMNS,
     basket_size_chart,
     basket_sizes,
+    build_label_map,
     date_bounds,
+    format_rules_for_display,
+    mine_rules_for_ui,
     read_transaction_file,
     sales_over_time,
     sales_over_time_chart,
@@ -313,3 +317,144 @@ def test_app_explore_tab_after_upload_and_mapping():
 
     metric_labels = {m.label for m in at.metric}
     assert {"Cleaned rows", "Invoices", "Products", "Date range"} <= metric_labels
+
+
+# --- Rules-tab helpers (S3) -------------------------------------------------
+
+def test_mine_rules_for_ui_on_fixture():
+    rules, info = mine_rules_for_ui(
+        make_explore_df(),
+        min_support=0.1, min_confidence=0.5, min_lift=1.0, max_len=3,
+        min_product_frequency=1,
+    )
+    # Baskets {A,B}, {A,C}, {A}: only B->A and C->A reach confidence 1.0.
+    pairs = {
+        (tuple(rule["antecedent"]), tuple(rule["consequent"]))
+        for rule in rules.to_dict("records")
+    }
+    assert pairs == {(("B",), ("A",)), (("C",), ("A",))}
+    assert info["baskets"] == 3
+    assert info["products_before"] == 3
+    assert info["products_after"] == 3
+    assert info["runtime_s"] >= 0
+    assert list(rules.columns) == [
+        "rule_id", "antecedent", "consequent", "support", "confidence", "lift",
+    ]
+
+
+def test_mine_rules_for_ui_all_products_filtered_out():
+    rules, info = mine_rules_for_ui(
+        make_explore_df(),
+        min_support=0.1, min_confidence=0.5, min_lift=1.0, max_len=3,
+        min_product_frequency=999,
+    )
+    assert rules.empty
+    assert info["products_after"] == 0
+    assert info["products_before"] == 3
+
+
+def test_mine_rules_for_ui_empty_input():
+    rules, info = mine_rules_for_ui(
+        make_explore_df().iloc[0:0],
+        min_support=0.1, min_confidence=0.5, min_lift=1.0, max_len=3,
+        min_product_frequency=1,
+    )
+    assert rules.empty
+    assert info["baskets"] == 0
+
+
+def test_build_label_map():
+    assert build_label_map(make_explore_df()) == {
+        "A": "Apple", "B": "Banana", "C": "Cherry",
+    }
+    assert build_label_map(make_explore_df().drop(columns=["Description"])) == {}
+
+
+def test_mine_rules_for_ui_numeric_stockcodes():
+    """Regression: Excel files can yield int/float StockCodes; mining must not crash."""
+    df = make_explore_df()
+    code_map = {"A": 71053, "B": "85123A", "C": 22423.0}
+    df["StockCode"] = df["StockCode"].map(code_map)
+
+    rules, _info = mine_rules_for_ui(
+        df,
+        min_support=0.1, min_confidence=0.5, min_lift=1.0, max_len=3,
+        min_product_frequency=1,
+    )
+    pairs = {
+        (tuple(rule["antecedent"]), tuple(rule["consequent"]))
+        for rule in rules.to_dict("records")
+    }
+    # B->A and C->A become 85123A->71053 and 22423->71053 (no "22423.0").
+    assert pairs == {(("85123A",), ("71053",)), (("22423",), ("71053",))}
+    assert all(
+        isinstance(code, str)
+        for rule in rules.to_dict("records")
+        for code in [*rule["antecedent"], *rule["consequent"]]
+    )
+    assert build_label_map(df)["71053"] == "Apple"
+    assert "22423.0" not in build_label_map(df)
+
+
+def test_format_rules_for_display():
+    rules = pd.DataFrame(
+        {
+            "rule_id": ["R-x"],
+            "antecedent": [["B", "A"]],
+            "consequent": [["C"]],
+            "support": [1 / 3],
+            "confidence": [0.99999],
+            "lift": [2.0],
+        }
+    )
+    display = format_rules_for_display(rules, {"A": "Apple", "B": "Banana"})
+    assert list(display.columns) == list(DISPLAY_RULE_COLUMNS)
+    row = display.iloc[0]
+    assert row["Rule ID"] == "R-x"
+    assert row["Antecedent"] == "Banana (B), Apple (A)"
+    assert row["Consequent"] == "C"  # no label mapped -> StockCode alone
+    assert row["Support"] == pytest.approx(0.3333)
+    assert row["Confidence"] == pytest.approx(1.0)
+
+    empty = format_rules_for_display(rules.iloc[0:0])
+    assert empty.empty
+    assert list(empty.columns) == list(DISPLAY_RULE_COLUMNS)
+
+
+def test_app_rules_tab_mines_rules_after_mapping():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+
+    csv_bytes = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"1001,A,Apple,2,2024-01-01,10.0\n"
+        b"1001,B,Banana,1,2024-01-01,5.0\n"
+        b"1002,A,Apple,1,2024-01-02,10.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
+    at.button[0].click().run()  # Apply column mapping
+    assert not at.exception
+
+    # Small demo file: lower the frequency filter so products survive.
+    freq_input = next(
+        (n for n in at.number_input if getattr(n, "key", "") == "rules_min_product_frequency"),
+        at.number_input[-1],
+    )
+    freq_input.set_value(1).run()
+    assert not at.exception
+
+    mine_button = next(b for b in at.button if b.label == "Mine rules")
+    mine_button.click().run()
+    assert not at.exception
+
+    rules = at.session_state["rules_df"]
+    # Baskets {A,B} and {A}: A->B (conf 0.5) and B->A (conf 1.0), lift 1.0.
+    pairs = {
+        (tuple(rule["antecedent"]), tuple(rule["consequent"]))
+        for rule in rules.to_dict("records")
+    }
+    assert pairs == {(("A",), ("B",)), (("B",), ("A",))}
+    assert at.session_state["rules_info"]["baskets"] == 2
+    assert "Rules found" in {m.label for m in at.metric}
