@@ -15,7 +15,9 @@ import pytest
 APP_PATH = str(Path(__file__).resolve().parent.parent / "src" / "app.py")
 
 from src.app import (
+    DISPLAY_LABELED_COLUMNS,
     DISPLAY_RULE_COLUMNS,
+    LIFECYCLE_ORDER,
     NOT_MAPPED,
     SALES_OVER_TIME_COLUMNS,
     TOP_PRODUCTS_COLUMNS,
@@ -23,9 +25,13 @@ from src.app import (
     basket_sizes,
     build_label_map,
     date_bounds,
+    format_labeled_rules_for_display,
     format_rules_for_display,
+    lifecycle_chart,
+    lifecycle_counts,
     mine_rules_for_ui,
     read_transaction_file,
+    run_time_comparison,
     sales_over_time,
     sales_over_time_chart,
     suggest_mapping,
@@ -458,3 +464,155 @@ def test_app_rules_tab_mines_rules_after_mapping():
     assert pairs == {(("A",), ("B",)), (("B",), ("A",))}
     assert at.session_state["rules_info"]["baskets"] == 2
     assert "Rules found" in {m.label for m in at.metric}
+
+
+# --- Time Compare helpers (S4) ----------------------------------------------
+
+TC_PARAMS = dict(
+    n_windows=2, min_baskets=1, min_support=0.1,
+    min_confidence=0.5, min_lift=1.0, max_len=3, min_product_frequency=1,
+)
+
+
+def _lifecycle_by_pair(labeled: pd.DataFrame) -> dict:
+    return {
+        (tuple(row["antecedent"]), tuple(row["consequent"])): row["lifecycle"]
+        for row in labeled.to_dict("records")
+    }
+
+
+def test_run_time_comparison_on_fixture():
+    windows, labeled, info = run_time_comparison(make_explore_df(), **TC_PARAMS)
+    # Window 1 (invoice 1: A,B): A->B, B->A. Window 2 (invoices 2,3: A,C / A): C->A, A->C.
+    assert _lifecycle_by_pair(labeled) == {
+        (("A",), ("B",)): "fading",
+        (("B",), ("A",)): "fading",
+        (("A",), ("C",)): "emerging",
+        (("C",), ("A",)): "emerging",
+    }
+    assert lifecycle_counts(labeled) == {
+        "stable": 0, "emerging": 2, "fading": 2, "seasonal": 0,
+    }
+    assert info["included_windows"] == 2
+    assert info["total_windows"] == 2
+    assert info["per_window_rules"] == 4
+    assert list(windows["window"]) == ["W01", "W02"]
+
+
+def test_run_time_comparison_numeric_stockcodes():
+    df = make_explore_df()
+    df["StockCode"] = df["StockCode"].map({"A": 71053, "B": "85123A", "C": 22423.0})
+    _windows, labeled, _info = run_time_comparison(df, **TC_PARAMS)
+    pairs = _lifecycle_by_pair(labeled)
+    assert pairs[(("85123A",), ("71053",))] == "fading"
+    assert pairs[(("22423",), ("71053",))] == "emerging"
+    assert all(
+        isinstance(code, str) and not code.endswith(".0")
+        for pair in pairs
+        for side in pair
+        for code in side
+    )
+
+
+def test_run_time_comparison_unparseable_dates_raise():
+    df = make_explore_df()
+    df["InvoiceDate"] = "not-a-date"
+    with pytest.raises(ValueError, match="unparseable"):
+        run_time_comparison(df, **TC_PARAMS)
+
+
+def test_run_time_comparison_no_included_windows():
+    params = {**TC_PARAMS, "min_baskets": 999}
+    windows, labeled, info = run_time_comparison(make_explore_df(), **params)
+    assert not windows["included"].any()
+    assert labeled.empty
+    assert "lifecycle" in labeled.columns
+    assert info["included_windows"] == 0
+
+
+def test_lifecycle_counts_zero_fill_and_chart():
+    manual = pd.DataFrame({"lifecycle": ["seasonal", "seasonal", "stable"]})
+    counts = lifecycle_counts(manual)
+    assert counts == {"stable": 1, "emerging": 0, "fading": 0, "seasonal": 2}
+    assert list(counts) == list(LIFECYCLE_ORDER)
+    assert lifecycle_counts(pd.DataFrame()) == {label: 0 for label in LIFECYCLE_ORDER}
+
+    fig = lifecycle_chart(counts)
+    assert len(fig.data) == 1
+    assert list(fig.data[0].y) == [1, 0, 0, 2]
+
+
+def test_format_labeled_rules_for_display():
+    labeled = pd.DataFrame(
+        {
+            "rule_id": ["R-1", "R-2"],
+            "antecedent": [["A"], ["B"]],
+            "consequent": [["C"], ["A"]],
+            "lifecycle": ["stable", "seasonal"],
+            "appearances": [2, 1],
+            "windows_present": [["W01", "W02"], ["W02"]],
+            "mean_support": [0.5, 1 / 3],
+            "mean_confidence": [0.75, 1.0],
+            "mean_lift": [2.0, 1.5],
+            "max_lift": [2.5, 1.5],
+        }
+    )
+    labels = {"A": "Apple", "B": "Banana"}
+    display = format_labeled_rules_for_display(labeled, labels)
+    assert list(display.columns) == list(DISPLAY_LABELED_COLUMNS)
+    assert display.iloc[0]["Antecedent"] == "Apple (A)"
+    assert display.iloc[0]["Windows present"] == "W01, W02"
+    assert display.iloc[1]["Mean support"] == pytest.approx(0.3333)
+
+    seasonal_only = format_labeled_rules_for_display(labeled, labels, "seasonal")
+    assert list(seasonal_only["Rule ID"]) == ["R-2"]
+
+    empty = format_labeled_rules_for_display(labeled.iloc[0:0])
+    assert empty.empty
+    assert list(empty.columns) == list(DISPLAY_LABELED_COLUMNS)
+
+
+def _set_number_input(at, key, value):
+    widget = next(n for n in at.number_input if getattr(n, "key", "") == key)
+    widget.set_value(value).run()
+    assert not at.exception
+
+
+def test_app_time_compare_tab_after_mapping():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+
+    csv_bytes = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"1001,A,Apple,1,2024-01-01,10.0\n"
+        b"1001,B,Banana,1,2024-01-01,5.0\n"
+        b"1002,A,Apple,1,2024-01-05,10.0\n"
+        b"1002,B,Banana,1,2024-01-05,5.0\n"
+        b"1003,A,Apple,1,2024-02-01,10.0\n"
+        b"1003,C,Cherry,1,2024-02-01,2.0\n"
+        b"1004,A,Apple,1,2024-02-05,10.0\n"
+        b"1004,C,Cherry,1,2024-02-05,2.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
+    at.button[0].click().run()  # Apply column mapping
+    assert not at.exception
+
+    _set_number_input(at, "tc_n_windows", 2)
+    _set_number_input(at, "tc_min_baskets", 1)
+    _set_number_input(at, "tc_min_product_frequency", 1)
+
+    run_button = next(b for b in at.button if b.label == "Run time comparison")
+    run_button.click().run()
+    assert not at.exception
+
+    labeled = at.session_state["tc_labeled_rules"]
+    assert _lifecycle_by_pair(labeled) == {
+        (("A",), ("B",)): "fading",
+        (("B",), ("A",)): "fading",
+        (("A",), ("C",)): "emerging",
+        (("C",), ("A",)): "emerging",
+    }
+    assert at.session_state["tc_info"]["included_windows"] == 2
+    assert {"Stable", "Emerging", "Fading", "Seasonal"} <= {m.label for m in at.metric}
