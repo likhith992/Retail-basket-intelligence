@@ -74,8 +74,8 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 |----|---------|-------|------------|------------|--------|
 | K1 | Design recommender contract: cart items input → ranked suggestions + plain-language explanation text | `src/recommender.py`, `docs/recommender_contract.md` | Input/output contract defined; cart matching logic specified | — | ✅ Complete — merged to main (PR #6) |
 | K2 | Implement antecedent matching: find rules whose full antecedent is in cart; exclude products already in cart | `src/recommender.py`, `tests/test_recommender.py` | Antecedent fully present in cart triggers match; cart items excluded from suggestions | P2 | ✅ Complete — `feat/khushi` (PR #10 open, awaiting review) |
-| K3 | Rank candidates by lift or confidence; generate explanation sentence per suggestion | `src/recommender.py`, `tests/test_recommender.py` | Suggestions ranked; explanation sentence built from real rule metrics | P6 | ✅ Complete — `feat/khushi` (PR #23 open, awaiting review); P6 merged via PR #19 |
-| K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ⬜ Pending |
+| K3 | Rank candidates by lift or confidence; generate explanation sentence per suggestion | `src/recommender.py`, `tests/test_recommender.py` | Suggestions ranked; explanation sentence built from real rule metrics | P6 | ✅ Complete — merged via PR #23 |
+| K4 | Build popularity-based fallback for cold-start (no matching rules) | `src/recommender.py`, `tests/test_recommender.py` | Fallback returns top-K most popular products when no rule matches cart | K3 | ✅ Complete — `feat/khushi` (PR #24 open, awaiting review); neutral non-rule Suggestion fields documented in contract §3.4 |
 | K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ⬜ Pending |
 | K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py` | Hit rate @ K computed correctly | K5 | ⬜ Pending |
 | K7 | Compare hit rate @ K vs most-popular-products baseline | `src/evaluation.py` | Baseline comparison computed; results documented (illustrative only unless computed) | K6 | ⬜ Pending |
@@ -195,7 +195,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 ## Unresolved / Pending
 
 - UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2; P6 FP-Growth), tests/test_mining.py (P2, P6), src/recommender.py (K1-K2), tests/test_recommender.py (K1-K2), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3/P4/P5 merged; P6 local), docs/fp_growth_comparison.md (P6)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2; P6 FP-Growth), tests/test_mining.py (P2, P6), src/recommender.py (K1-K4), tests/test_recommender.py (K1-K4), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3/P4/P5 merged; P6 local), docs/fp_growth_comparison.md (P6)
 - Contracts #1–#7 not yet signed off
 - `requirements.txt` consolidated
 - `src/app.py` skeleton exists, not yet integrated with backend
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 — L1–L6, P1–P6, K1–K2, S1–S4 complete/merged (PRs #8–#21); L7 code merged via PR #21; K3 ranking/explanations is in PR #23; P7 and K4 next.*
+*Last updated: 2026-12-09 — L1–L6, P1–P6, K1–K3, S1–S4 complete/merged (PRs #8–#23); L7 code merged via PR #21; K4 popularity fallback is in PR #24; P7 and K5 next.*
