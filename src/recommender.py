@@ -10,7 +10,8 @@ ranking, explanation and fallback rules. The implementation of those rules
 lands in later work packages:
 
 - K2: antecedent matching and cart exclusion (implemented in ``match_rules``)
-- K3: ranking by lift/confidence and the explanation sentence
+- K3: ranking by lift/confidence and the explanation sentence (implemented in
+  ``rank_candidates``)
 - K4: popularity fallback for cold start
 
 Owned by: Khushi K Kantaria (4JK24CS056) — Cart Recommender & Hit-Rate Evaluation
@@ -363,9 +364,9 @@ def match_rules(
        products already in the cart.
 
     It deliberately does **not** rank, explain, resolve duplicate products
-    across rules, truncate to ``k`` or apply the popularity fallback. Those
-    are K3 and K4 work, so ``recommend()`` remains the stable end-to-end
-    entry point.
+    across rules, truncate to ``k`` or apply the popularity fallback. K3
+    provides :func:`rank_candidates` for the first three; K4 will add the
+    fallback. ``recommend()`` remains the stable end-to-end entry point.
 
     Parameters
     ----------
@@ -389,6 +390,169 @@ def match_rules(
     return _match_normalized(cart, normalized_rules)
 
 
+def _format_items(items: Sequence[str]) -> str:
+    """
+    Join StockCodes exactly as required by the explanation format.
+
+    One item is returned as-is; two items are joined with ``", "``; three or
+    more items use ``", "`` except the final pair, which is joined by
+    ``" and "`` (contract §3.3).
+    """
+    values = list(items)
+    if not values:
+        return ""
+    if len(values) == 1:
+        return values[0]
+    if len(values) == 2:
+        return ", ".join(values)
+    return ", ".join(values[:-1]) + " and " + values[-1]
+
+
+def _explain(candidate: MatchCandidate) -> str:
+    """Build the plain-language sentence from a candidate's real metrics."""
+    return EXPLANATION_TEMPLATE.format(
+        trigger_items=_format_items(candidate["antecedent"]),
+        consequent=_format_items(candidate["consequent"]),
+        support=candidate["support"],
+        confidence=candidate["confidence"],
+        lift=candidate["lift"],
+    )
+
+
+def _preference_key(candidate: MatchCandidate) -> tuple[float, float, float, str]:
+    """Best-rule key used for duplicate resolution (ascending comparison)."""
+    return (
+        -candidate["lift"],
+        -candidate["confidence"],
+        -candidate["support"],
+        candidate["rule_id"],
+    )
+
+
+def _rank_key(candidate: MatchCandidate) -> tuple[float, float, float, str]:
+    """Final candidate order (ascending comparison of negated metrics)."""
+    return (
+        -candidate["lift"],
+        -candidate["confidence"],
+        -candidate["support"],
+        candidate["product"],
+    )
+
+
+def _rank_normalized(
+    candidates: Sequence[MatchCandidate],
+    k: int,
+) -> list[Suggestion]:
+    """Resolve duplicates, rank, truncate and explain validated candidates."""
+    best_by_product: dict[str, MatchCandidate] = {}
+    for candidate in candidates:
+        product = candidate["product"]
+        current = best_by_product.get(product)
+        if current is None or _preference_key(candidate) < _preference_key(current):
+            best_by_product[product] = candidate
+
+    ranked = sorted(best_by_product.values(), key=_rank_key)
+    suggestions: list[Suggestion] = []
+    for rank, candidate in enumerate(ranked[:k], start=1):
+        suggestions.append(
+            {
+                "product": candidate["product"],
+                "rank": rank,
+                "rule_id": candidate["rule_id"],
+                "antecedent": list(candidate["antecedent"]),
+                "consequent": list(candidate["consequent"]),
+                "support": candidate["support"],
+                "confidence": candidate["confidence"],
+                "lift": candidate["lift"],
+                "explanation": _explain(candidate),
+            }
+        )
+    return suggestions
+
+
+def _normalize_candidate(candidate: Any, index: int) -> MatchCandidate:
+    """Validate one raw candidate and return a normalized copy."""
+    if not isinstance(candidate, Mapping):
+        raise ValueError(f"candidates[{index}] must be a mapping")
+
+    try:
+        rule = normalize_rule(candidate)
+    except ValueError as exc:
+        raise ValueError(f"candidates[{index}]: {exc}") from exc
+
+    product = _as_non_empty_str(
+        candidate.get("product"), f"candidates[{index}].product"
+    )
+    if product not in rule["consequent"]:
+        raise ValueError(
+            f"candidates[{index}].product must be one of its consequent items"
+        )
+
+    return {
+        "product": product,
+        "rule_id": rule["rule_id"],
+        "antecedent": rule["antecedent"],
+        "consequent": rule["consequent"],
+        "support": rule["support"],
+        "confidence": rule["confidence"],
+        "lift": rule["lift"],
+    }
+
+
+def rank_candidates(
+    candidates: Iterable[Mapping[str, Any]],
+    k: int = DEFAULT_K,
+) -> list[Suggestion]:
+    """
+    Resolve duplicate products, rank candidates and add explanations (K3).
+
+    This implements contract steps 4–7
+    (``docs/recommender_contract.md`` §4):
+
+    4. When several candidates suggest the same product, keep the best rule by
+       ``(lift desc, confidence desc, support desc, rule_id asc)``.
+    5. Sort by ``lift desc``, ``confidence desc``, ``support desc`` and
+       ``product asc``.
+    6. Keep the first ``k`` and assign ``rank = 1..n``.
+    7. Build each explanation from the selected rule's real metrics.
+
+    The popularity fallback (step 8) remains K4 work. This helper does not
+    mutate the input candidates.
+
+    Parameters
+    ----------
+    candidates : Iterable[Mapping[str, Any]]
+        Raw :class:`MatchCandidate` records, typically from
+        :func:`match_rules`. A single mapping is not accepted; pass a list.
+    k : int, optional
+        Maximum number of suggestions, by default :data:`DEFAULT_K`.
+
+    Returns
+    -------
+    list[Suggestion]
+        Ranked suggestions, each with a plain-language explanation.
+
+    Raises
+    ------
+    ValueError
+        If ``k`` is not a positive integer or a candidate is malformed.
+    """
+    _validate_k(k)
+
+    if (
+        isinstance(candidates, Mapping)
+        or isinstance(candidates, (str, bytes))
+        or not isinstance(candidates, IterableABC)
+    ):
+        raise ValueError("candidates must be an iterable of candidate mappings")
+
+    normalized = [
+        _normalize_candidate(candidate, index)
+        for index, candidate in enumerate(candidates)
+    ]
+    return _rank_normalized(normalized, k)
+
+
 def recommend(
     cart_items: Sequence[str],
     rules: Iterable[Mapping[str, Any]],
@@ -400,9 +564,9 @@ def recommend(
 
     This is the stable entry point consumed by the Streamlit Recommend tab
     and by the K5–K7 evaluation code. K1 validates every argument and fixes
-    the behaviour below; K2 implements the matching/exclusion steps, while
-    K3 and K4 still need to rank, explain and fall back before a result can
-    be returned.
+    the behaviour below; K2 implements matching/exclusion and K3 implements
+    duplicate resolution, ranking, truncation and explanations. K4 still
+    needs to add the popularity fallback for carts with no matching rules.
 
     Algorithm (fixed by ``docs/recommender_contract.md``)
     ------------------------------------------------------
@@ -443,23 +607,27 @@ def recommend(
         If any argument violates the contract (bad cart item, malformed
         rule, ``k <= 0``, invalid popularity score).
     NotImplementedError
-        K2 implements antecedent matching and cart exclusion; K3 still adds
-        ranking and explanations, and K4 the popularity fallback.
+        K3 implements the rule-match path; K4 still adds the popularity
+        fallback used when no rule produces a candidate.
     """
     cart = normalize_cart(cart_items)
     normalized_rules = validate_rules(rules)
     validate_popularity(popularity)
     _validate_k(k)
 
-    # K2 runs the match now so the matching path is exercised end to end.
-    # K3/K4 must still rank, explain and fall back before a result can be
-    # returned without breaking the output contract.
-    _match_normalized(cart, normalized_rules)
+    candidates = _match_normalized(cart, normalized_rules)
+    if not candidates:
+        raise NotImplementedError(
+            "K3 implements duplicate resolution, ranking, truncation and "
+            "explanations; K4 adds the popularity fallback for carts with "
+            "no matching rules."
+        )
 
-    raise NotImplementedError(
-        "K2 implements antecedent matching and cart exclusion; "
-        "K3 adds ranking and explanations, K4 the popularity fallback."
-    )
+    return {
+        "suggestions": _rank_normalized(candidates, k),
+        "fallback_used": False,
+        "explanation_template": EXPLANATION_TEMPLATE,
+    }
 
 
 __all__ = [
@@ -472,6 +640,7 @@ __all__ = [
     "match_rules",
     "normalize_cart",
     "normalize_rule",
+    "rank_candidates",
     "recommend",
     "validate_popularity",
     "validate_rules",
