@@ -79,7 +79,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | K5 | Time-split holdout: train on earlier period, test on later period | `src/evaluation.py`, `tests/test_evaluation.py` | Chronological split enforced; no future leakage into training | P7 | ✅ Complete — `feat/khushi` (PR #25 open, awaiting review); uses P2/P3 on main (P7 cache not required for core split) |
 | K6 | Hide one item per eligible test basket; recommend top-K; compute hit rate @ K | `src/evaluation.py`, `tests/test_evaluation.py` | Hit rate @ K computed correctly | K5 | ✅ Complete — `feat/khushi` (PR pending review); leave-one-out per eligible basket |
 | K7 | Compare hit rate @ K vs most-popular-products baseline | `src/evaluation.py`, `tests/test_evaluation.py` | Baseline comparison computed; results documented (illustrative only unless computed) | K6 | ✅ Complete — `feat/khushi` (PR pending review); `evaluate()` returns both rates |
-| K8 | Unit-test recommender logic with rule fixtures | `tests/test_recommender.py` | All recommender unit tests pass | K4 | ⬜ Pending |
+| K8 | Unit-test recommender logic with rule fixtures | `tests/test_recommender.py` | All recommender unit tests pass | K4 | ✅ Complete — `feat/khushi` (PR pending review); 138 recommender tests pass |
 
 **Cross-cutting responsibilities (Khushi):**
 - Owns cart recommender and hit-rate evaluation
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-10 — P1–P6, K1–K8, S1–S6 complete/merged (through PR #34; S6 PR pending); P7 in open PR #31; P8, S7–S10 next.*
+*Last updated: 2026-12-10 — L1–L8, P1–P6, K1–K8, S1–S6 complete/merged (through PR #34; S6 PR pending); P7 in open PR #31; P8, S7–S10 next.*
