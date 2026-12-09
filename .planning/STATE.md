@@ -1,16 +1,16 @@
 # State: Retail Basket Intelligence
 
 **Last updated:** 2026-12-09  
-**Current phase:** Week 2 — Cleaning & Static Rule Mining  
-**Overall status:** 🟢 In progress — L1–L4, P1–P2 complete; K1 merged, K2 PR #10 open
+**Current phase:** Week 3 — Time-Aware Comparison  
+**Overall status:** 🟢 In progress — L1–L6, P1–P2, K1–K2 complete; P3 implemented locally on `feat/pragathi`
 
 ## Phase Progress
 
 | Phase | Weeks | Status | Completed Tasks |
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
-| Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; K2 — Antecedent matching |
-| Time-Aware Comparison | Week 3 | ⬜ Not started | — |
+| Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
+| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows + minimum basket flag (local, uncommitted) |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
@@ -24,8 +24,8 @@
 | L2 | ✅ Complete | Cleaning pipeline — cleaning.py + test_cleaning.py — merged to main |
 | L3 | ✅ Complete | StockCode lookup + basket matrix — basket_matrix.py + test_basket_matrix.py — merged to main |
 | L4 | ✅ Complete | Boolean basket matrix — included in L3 (build_basket_matrix in basket_matrix.py) |
-| L5 | ⬜ Pending | Depends on P2 (Pragathi's static Apriori) |
-| L6 | ⬜ Pending | Depends on L5 |
+| L5 | ✅ Complete | End-to-end pipeline in `src/pipeline_integration.py` + `tests/test_pipeline.py` — merged to main (PR #11) |
+| L6 | ✅ Complete | Smoke tests + before/after row counts in `tests/test_pipeline.py` — merged to main (PR #12) |
 | L7 | ⬜ Pending | Depends on L6 + P2 |
 | L8 | ⬜ Pending | Depends on L7 |
 
@@ -34,8 +34,8 @@
 |------|--------|-------|
 | P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — merged to main (PR #8) |
 | P2 | ✅ Complete | Static Apriori in `mine_rules()` + 23 tests (`tests/test_mining.py`) — merged to main (PR #9) |
-| P3 | ⬜ Pending | Depends on L6 |
-| P4 | ⬜ Pending | |
+| P3 | ✅ Complete | Equal-length windows + minimum basket flag in `src/time_compare.py` + 27 tests (`tests/test_time_compare.py`) — implemented locally on `feat/pragathi`, awaiting commit/PR |
+| P4 | ⬜ Ready | Depends on P3 |
 | P5 | ⬜ Pending | |
 | P6 | ⬜ Pending | |
 | P7 | ⬜ Pending | |
@@ -45,7 +45,7 @@
 | Code | Status | Notes |
 |------|--------|-------|
 | K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
-| K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — PR #10 open, awaiting review |
+| K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — merged to main (PR #10) |
 | K3 | ⬜ Pending | Depends on P6 |
 | K4 | ⬜ Pending | |
 | K5 | ⬜ Pending | Depends on P7 |
@@ -69,7 +69,8 @@
 
 ## Active PRs
 
-- PR #10: K2 — Antecedent matching and cart exclusion (`feat/khushi` → `main`) — open, awaiting review
+None — P3 changes are in the working tree on `feat/pragathi`, awaiting commit
+and PR after review.
 
 ## Merged PRs
 
@@ -81,13 +82,19 @@
 - PR #7: PR-PLAN.md — L1–L4 marked complete
 - PR #8: P1 — Rule schema + mlxtend API contract
 - PR #9: P2 — Static Apriori mining
+- PR #10: K2 — Antecedent matching and cart exclusion
+- PR #11: L5 — End-to-end pipeline integration
+- PR #12: L6 — Smoke test data flow + before/after row counts
 
 ## Honesty Rule Compliance
 
 - P2 measured on full UCI: 62 rules at `min_support=0.02`, `max_len=3`, 0.8 s
   (19,944 invoices × 3,476 products) — recorded, not yet reported as a result
-- Task codes reflect actual state: L1–L4, P1–P2 and K1–K2 complete; K3–K8
-  pending
+- P3 measured on full UCI: 12 equal windows, 1,122–3,017 baskets each, all
+  included at `min_baskets=50`; all 524,878 rows assigned. With
+  `min_baskets=1800`, 9 windows are flagged undersized
+- Task codes reflect actual state: L1–L6, P1–P3 and K1–K2 complete (P3 local,
+  uncommitted); P4–P8 and K3–K8 pending
 - No illustrative results presented as real
 
 ---
