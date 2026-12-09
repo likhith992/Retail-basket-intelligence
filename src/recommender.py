@@ -12,7 +12,8 @@ lands in later work packages:
 - K2: antecedent matching and cart exclusion (implemented in ``match_rules``)
 - K3: ranking by lift/confidence and the explanation sentence (implemented in
   ``rank_candidates``)
-- K4: popularity fallback for cold start
+- K4: popularity fallback for cold start (implemented in ``recommend`` via
+  ``_fallback_normalized``)
 
 Owned by: Khushi K Kantaria (4JK24CS056) — Cart Recommender & Hit-Rate Evaluation
 
@@ -53,6 +54,10 @@ EXPLANATION_TEMPLATE = (
     "Because {trigger_items} are in your cart, we suggest {consequent}. "
     "Support: {support:.3f}, Confidence: {confidence:.3f}, Lift: {lift:.2f}."
 )
+
+#: Explanation used for popularity-fallback suggestions. The fallback is not
+#: rule-based, so it deliberately reports no rule metrics.
+_FALLBACK_EXPLANATION_TEMPLATE = "Popular item: {product}."
 
 
 class Suggestion(TypedDict):
@@ -365,8 +370,8 @@ def match_rules(
 
     It deliberately does **not** rank, explain, resolve duplicate products
     across rules, truncate to ``k`` or apply the popularity fallback. K3
-    provides :func:`rank_candidates` for the first three; K4 will add the
-    fallback. ``recommend()`` remains the stable end-to-end entry point.
+    provides :func:`rank_candidates` for the first three; K4 applies the
+    fallback inside :func:`recommend`, the stable end-to-end entry point.
 
     Parameters
     ----------
@@ -470,6 +475,64 @@ def _rank_normalized(
     return suggestions
 
 
+def _fallback_normalized(
+    cart: Sequence[str],
+    popularity: Mapping[str, float],
+    k: int,
+) -> list[Suggestion]:
+    """
+    Build popularity-ranked suggestions for a cart with no rule candidates.
+
+    Implements contract step 8 (``docs/recommender_contract.md`` §4): eligible
+    products are those not already in the cart, ordered by popularity desc and
+    then ``product asc``, and truncated to ``k``. Fallback suggestions carry
+    neutral placeholders for the rule-specific fields (``rule_id=""``,
+    ``antecedent=[]``, zero metrics) because no rule produced them; their
+    explanation is ``"Popular item: <product>."``.
+
+    Parameters
+    ----------
+    cart : Sequence[str]
+        Output of :func:`normalize_cart`.
+    popularity : Mapping[str, float]
+        Output of :func:`validate_popularity`.
+    k : int
+        Maximum number of suggestions.
+
+    Returns
+    -------
+    list[Suggestion]
+        Popularity-ranked suggestions, possibly empty when no eligible
+        product exists.
+    """
+    cart_set = set(cart)
+    eligible = [
+        (product, score)
+        for product, score in popularity.items()
+        if product not in cart_set
+    ]
+    eligible.sort(key=lambda item: (-item[1], item[0]))
+
+    suggestions: list[Suggestion] = []
+    for rank, (product, _score) in enumerate(eligible[:k], start=1):
+        suggestions.append(
+            {
+                "product": product,
+                "rank": rank,
+                "rule_id": "",
+                "antecedent": [],
+                "consequent": [product],
+                "support": 0.0,
+                "confidence": 0.0,
+                "lift": 0.0,
+                "explanation": _FALLBACK_EXPLANATION_TEMPLATE.format(
+                    product=product
+                ),
+            }
+        )
+    return suggestions
+
+
 def _normalize_candidate(candidate: Any, index: int) -> MatchCandidate:
     """Validate one raw candidate and return a normalized copy."""
     if not isinstance(candidate, Mapping):
@@ -516,8 +579,8 @@ def rank_candidates(
     6. Keep the first ``k`` and assign ``rank = 1..n``.
     7. Build each explanation from the selected rule's real metrics.
 
-    The popularity fallback (step 8) remains K4 work. This helper does not
-    mutate the input candidates.
+    The popularity fallback (step 8) is implemented separately inside
+    :func:`recommend`. This helper does not mutate the input candidates.
 
     Parameters
     ----------
@@ -564,9 +627,9 @@ def recommend(
 
     This is the stable entry point consumed by the Streamlit Recommend tab
     and by the K5–K7 evaluation code. K1 validates every argument and fixes
-    the behaviour below; K2 implements matching/exclusion and K3 implements
-    duplicate resolution, ranking, truncation and explanations. K4 still
-    needs to add the popularity fallback for carts with no matching rules.
+    the behaviour below; K2 implements matching/exclusion, K3 implements
+    duplicate resolution, ranking, truncation and explanations, and K4
+    implements the popularity fallback for carts with no matching rules.
 
     Algorithm (fixed by ``docs/recommender_contract.md``)
     ------------------------------------------------------
@@ -582,7 +645,10 @@ def recommend(
        :data:`EXPLANATION_TEMPLATE`.
     6. If no rule produces a candidate, use the popularity fallback:
        products not in the cart ordered by popularity desc, product asc,
-       truncated to ``k``; set ``fallback_used`` to ``True``.
+       truncated to ``k``; set ``fallback_used`` to ``True``. Fallback
+       suggestions use ``rule_id=""``, an empty ``antecedent``,
+       ``consequent=[product]``, zero rule metrics and a
+       ``"Popular item: <product>."`` explanation.
 
     Parameters
     ----------
@@ -593,7 +659,9 @@ def recommend(
     k : int, optional
         Maximum number of suggestions, by default :data:`DEFAULT_K`.
     popularity : Mapping[str, float] | None, optional
-        Training-set popularity scores for the cold-start fallback.
+        Training-set popularity scores for the cold-start fallback. ``None``
+        or an empty mapping means no fallback data: ``fallback_used`` is still
+        ``True`` and ``suggestions`` is empty.
 
     Returns
     -------
@@ -606,26 +674,23 @@ def recommend(
     ValueError
         If any argument violates the contract (bad cart item, malformed
         rule, ``k <= 0``, invalid popularity score).
-    NotImplementedError
-        K3 implements the rule-match path; K4 still adds the popularity
-        fallback used when no rule produces a candidate.
     """
     cart = normalize_cart(cart_items)
     normalized_rules = validate_rules(rules)
-    validate_popularity(popularity)
+    normalized_popularity = validate_popularity(popularity)
     _validate_k(k)
 
     candidates = _match_normalized(cart, normalized_rules)
-    if not candidates:
-        raise NotImplementedError(
-            "K3 implements duplicate resolution, ranking, truncation and "
-            "explanations; K4 adds the popularity fallback for carts with "
-            "no matching rules."
-        )
+    if candidates:
+        return {
+            "suggestions": _rank_normalized(candidates, k),
+            "fallback_used": False,
+            "explanation_template": EXPLANATION_TEMPLATE,
+        }
 
     return {
-        "suggestions": _rank_normalized(candidates, k),
-        "fallback_used": False,
+        "suggestions": _fallback_normalized(cart, normalized_popularity, k),
+        "fallback_used": True,
         "explanation_template": EXPLANATION_TEMPLATE,
     }
 

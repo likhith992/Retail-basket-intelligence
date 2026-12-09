@@ -1,15 +1,15 @@
 # Recommender Contract (K1)
 
 **Owner:** Khushi K Kantaria (4JK24CS056)
-**Status:** K1 merged (PR #6); K2 merged (PR #10); K3 implemented on `feat/khushi` (ranking and explanation text) — K4 pending
-**Version:** 1.0 (2026-12-05)
+**Status:** K1 merged (PR #6); K2 merged (PR #10); K3 merged (PR #23); K4 implemented on `feat/khushi` (popularity fallback, PR pending review)
+**Version:** 1.1 (2026-12-09) — clarifies fallback suggestion fields (§3.4)
 **Code:** `src/recommender.py`
 **Requirement:** REC-01 (`.planning/REQUIREMENTS.md`)
 **Consumers:** Streamlit **Recommend** tab (S5) and evaluation (K5–K7)
 
 This document fixes the input/output contract, the cart-matching rule, the
-ranking rule, the explanation format and the cold-start fallback. Later work
-packages implement the behaviour without changing this contract: **K2**
+ranking rule, the explanation format and the cold-start fallback. Work
+packages implemented the behaviour without changing this contract: **K2**
 (matching and cart exclusion), **K3** (ranking and explanation text), **K4**
 (popularity fallback). Any change to this contract is a team decision, not a
 silent edit.
@@ -148,6 +148,24 @@ Example rendering for the Tea → Biscuits fixture:
 Because TEA are in your cart, we suggest BISCUITS. Support: 0.100, Confidence: 0.500, Lift: 2.00.
 ```
 
+### 3.4 Fallback suggestion fields (K4)
+
+The fallback is not rule-based, so its suggestions still use the `Suggestion`
+shape but carry neutral placeholders instead of invented rule metrics:
+
+| Field | Value |
+|---|---|
+| `product` | Popular StockCode (not in the cart) |
+| `rank` | 1-based position after popularity ordering |
+| `rule_id` | `""` |
+| `antecedent` | `[]` |
+| `consequent` | `[product]` |
+| `support` / `confidence` / `lift` | `0.0` (placeholders, **not** measured rule metrics) |
+| `explanation` | `"Popular item: {product}."` |
+
+`fallback_used` is `True` for every fallback response, and
+`explanation_template` remains the fixed rule template above.
+
 ---
 
 ## 4. Cart-matching and ranking algorithm
@@ -158,8 +176,8 @@ The algorithm below is the contract K2–K4 implement.
 returns raw `MatchCandidate` records. K3 implements steps 4–7 in
 `rank_candidates()` and wires them into `recommend()` on the rule-match path
 (duplicate resolution, ranking, truncation and explanations). K4 implements
-step 8 (popularity fallback); `recommend()` raises `NotImplementedError` only
-when no rule produces a candidate.
+step 8 (popularity fallback) inside `recommend()`; no recommender path now
+raises `NotImplementedError`.
 
 1. **Normalize the cart.** Validate items and remove duplicates in first-seen
    order. An empty cart is valid.
@@ -179,8 +197,10 @@ when no rule produces a candidate.
    metrics using the template in §3.3.
 8. **Fallback.** If step 3 produced no candidate, set `fallback_used = True`
    and return up to `k` products from `popularity`, excluding cart items,
-   ordered by `popularity desc`, then `product asc`. If `popularity` is `None`
-   or has no eligible products, return an empty `suggestions` list.
+   ordered by `popularity desc`, then `product asc`. Each suggestion uses the
+   neutral field values in §3.4. If `popularity` is `None` or has no eligible
+   products, return an empty `suggestions` list (still with
+   `fallback_used = True`).
 
 ### Why lift is the primary key
 
@@ -209,9 +229,9 @@ Nothing is silently dropped or coerced.
 | `k <= 0` or `k` not an int | `ValueError` |
 | Invalid popularity mapping/score | `ValueError` |
 
-When `cart_items` and `rules` are valid but `k` is invalid, K1 still raises
-`ValueError` before the unimplemented-algorithm error, so callers get the
-contract error first.
+When `cart_items` and `rules` are valid but `k` is invalid, `recommend()`
+still raises `ValueError` before any matching or fallback work, so callers get
+the contract error first.
 
 ---
 
@@ -258,12 +278,46 @@ Expected result:
 }
 ```
 
-### 6.2 Cold-start path
+### 6.2 Cold-start path (K4)
 
 A cart with no matching rule (or an empty cart) and
-`popularity = {"MILK": 40, "BREAD": 35, "TEA": 20}` with `k = 2` returns
-`MILK` and `BREAD` with `fallback_used = True` and no rule metrics (the
-fallback is popularity-based, not rule-based).
+`popularity = {"MILK": 40, "BREAD": 35, "TEA": 20}` with `k = 2` returns:
+
+```python
+{
+    "suggestions": [
+        {
+            "product": "MILK",
+            "rank": 1,
+            "rule_id": "",
+            "antecedent": [],
+            "consequent": ["MILK"],
+            "support": 0.0,
+            "confidence": 0.0,
+            "lift": 0.0,
+            "explanation": "Popular item: MILK.",
+        },
+        {
+            "product": "BREAD",
+            "rank": 2,
+            "rule_id": "",
+            "antecedent": [],
+            "consequent": ["BREAD"],
+            "support": 0.0,
+            "confidence": 0.0,
+            "lift": 0.0,
+            "explanation": "Popular item: BREAD.",
+        },
+    ],
+    "fallback_used": True,
+    "explanation_template": EXPLANATION_TEMPLATE,
+}
+```
+
+`TEA` is not suggested because it is in the cart. The fallback is
+popularity-based, not rule-based, so the rule-specific fields are neutral
+placeholders (§3.4). When `popularity` is `None` or has no eligible products,
+`suggestions` is empty and `fallback_used` is still `True`.
 
 ---
 
@@ -280,7 +334,12 @@ fallback is popularity-based, not rule-based).
   products (best rule by lift, confidence, support, rule_id), ranks by lift,
   confidence, support and product, truncates to `k`, and builds each
   explanation from the selected rule's real metrics. `recommend()` uses it on
-  the rule-match path; only the cold-start fallback remains K4.
+  the rule-match path.
+- **K4 fallback (Khushi):** `recommend()` enters the popularity fallback when
+  no rule produces a candidate. It excludes cart items, orders by popularity
+  desc then product asc, truncates to `k`, and returns the neutral fields in
+  §3.4. `fallback_used` is `True` even when the fallback yields no
+  suggestions.
 - **Recommend tab (S5):** call `recommend` with the multiselect cart, the
   active rule set and the train popularity series. Render `product` and
   `explanation`; show a "popular items" note when `fallback_used` is true.
@@ -333,10 +392,24 @@ fallback is popularity-based, not rule-based).
 - [x] Tests cover the fixture result, every ranking key, duplicate resolution,
       truncation, explanation formatting and P2 mined-rule hand-off.
 
+### 8.3 Acceptance criteria (K4)
+
+- [x] The fallback triggers only when rule matching produces zero candidates.
+- [x] Products already in the cart are excluded from fallback suggestions.
+- [x] Eligible products are ordered by `popularity desc`, then `product asc`.
+- [x] Results are truncated to `k` and `rank` is assigned `1..n`.
+- [x] `fallback_used` is `True` even when no popularity data or eligible
+      product yields an empty `suggestions` list.
+- [x] Fallback suggestions use the neutral placeholders in §3.4 and the
+      `"Popular item: <product>."` explanation.
+- [x] `popularity` is validated and never mutated.
+- [x] Tests cover trigger conditions, ordering, cart exclusion, truncation,
+      empty fallback data, neutral fields and rule-path precedence.
+
 K1's test suite verifies the contract surface and validation. K2 implements
 contract steps 1–3 in `match_rules()`. K3 implements steps 4–7 in
-`rank_candidates()` and `recommend()`; only the popularity fallback remains
-deferred to K4.
+`rank_candidates()` and `recommend()`. K4 implements step 8 (popularity
+fallback) inside `recommend()`.
 
 ---
 

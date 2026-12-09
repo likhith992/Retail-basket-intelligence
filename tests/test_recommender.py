@@ -1,12 +1,13 @@
 """
-Unit tests for the recommender contract (K1), antecedent matching (K2) and
-ranking/explanation generation (K3).
+Unit tests for the recommender contract (K1), antecedent matching (K2),
+ranking/explanation generation (K3) and the popularity fallback (K4).
 
 K1 tests cover the contract surface: typed result shapes, validation of carts /
 rules / popularity, and the fixed explanation template. K2 tests cover
 antecedent matching and cart exclusion. K3 tests cover duplicate resolution,
-ranking, top-K truncation and explanation sentences. Fallback tests arrive
-with K4.
+ranking, top-K truncation and explanation sentences. K4 tests cover the
+popularity fallback, including cart exclusion, ordering, truncation and the
+neutral non-rule suggestion fields.
 """
 
 from __future__ import annotations
@@ -866,16 +867,172 @@ def test_rank_candidates_is_independent_of_input_order():
 
 
 # ---------------------------------------------------------------------------
-# recommend() interface
+# K4: popularity fallback
 # ---------------------------------------------------------------------------
 
 
-def test_recommend_defers_only_fallback_to_k4():
-    with pytest.raises(NotImplementedError, match="K4"):
-        recommend([], [])
+def test_recommend_falls_back_to_popular_products_when_no_rule_matches():
+    result = recommend(
+        ["NO_MATCH"],
+        [make_tea_rule()],
+        popularity={"MILK": 40, "BREAD": 35, "TEA": 20},
+        k=2,
+    )
 
-    with pytest.raises(NotImplementedError, match="K4"):
-        recommend(["NO_MATCH"], [make_tea_rule()])
+    assert result["fallback_used"] is True
+    assert result["explanation_template"] == EXPLANATION_TEMPLATE
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "MILK",
+        "BREAD",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [1, 2]
+    assert result["suggestions"][0] == {
+        "product": "MILK",
+        "rank": 1,
+        "rule_id": "",
+        "antecedent": [],
+        "consequent": ["MILK"],
+        "support": 0.0,
+        "confidence": 0.0,
+        "lift": 0.0,
+        "explanation": "Popular item: MILK.",
+    }
+
+
+def test_recommend_falls_back_on_empty_cart():
+    result = recommend([], [], popularity={"MILK": 40})
+
+    assert result["fallback_used"] is True
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "MILK"
+    ]
+
+
+def test_fallback_orders_by_popularity_desc_then_product_asc():
+    result = recommend([], [], popularity={"B": 10, "C": 20, "A": 10})
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "C",
+        "A",
+        "B",
+    ]
+
+
+def test_fallback_excludes_cart_items():
+    result = recommend(
+        ["MILK"],
+        [],
+        popularity={"MILK": 100, "BREAD": 50, "CAKE": 10},
+    )
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "BREAD",
+        "CAKE",
+    ]
+
+
+def test_fallback_truncates_to_k_and_assigns_ranks():
+    result = recommend([], [], popularity={"A": 3, "B": 2, "C": 1}, k=2)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "A",
+        "B",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [1, 2]
+
+
+def test_fallback_returns_all_eligible_products_when_k_is_larger():
+    result = recommend([], [], popularity={"A": 3, "B": 2}, k=10)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "A",
+        "B",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [1, 2]
+
+
+def test_fallback_includes_zero_score_products():
+    result = recommend([], [], popularity={"A": 1, "B": 0})
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "A",
+        "B",
+    ]
+
+
+def test_fallback_with_none_popularity_is_empty_but_flagged():
+    result = recommend([], [], popularity=None)
+
+    assert result == {
+        "suggestions": [],
+        "fallback_used": True,
+        "explanation_template": EXPLANATION_TEMPLATE,
+    }
+
+
+def test_fallback_with_empty_popularity_is_empty_but_flagged():
+    result = recommend([], [], popularity={})
+
+    assert result == {
+        "suggestions": [],
+        "fallback_used": True,
+        "explanation_template": EXPLANATION_TEMPLATE,
+    }
+
+
+def test_fallback_with_every_popular_product_in_cart_is_empty_but_flagged():
+    result = recommend(["MILK"], [], popularity={"MILK": 10})
+
+    assert result["suggestions"] == []
+    assert result["fallback_used"] is True
+
+
+def test_fallback_is_used_when_matching_rule_only_suggests_cart_items():
+    result = recommend(
+        ["TEA", "BISCUITS"],
+        [make_tea_rule()],
+        popularity={"MILK": 5},
+    )
+
+    assert result["fallback_used"] is True
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "MILK"
+    ]
+
+
+def test_fallback_suggestions_carry_neutral_rule_fields():
+    result = recommend([], [], popularity={"MILK": 40})
+
+    suggestion = result["suggestions"][0]
+    assert suggestion["rule_id"] == ""
+    assert suggestion["antecedent"] == []
+    assert suggestion["consequent"] == ["MILK"]
+    assert suggestion["support"] == 0.0
+    assert suggestion["confidence"] == 0.0
+    assert suggestion["lift"] == 0.0
+
+
+def test_fallback_does_not_mutate_popularity():
+    popularity = {"MILK": 40, "BREAD": 35}
+
+    recommend([], [], popularity=popularity)
+
+    assert popularity == {"MILK": 40, "BREAD": 35}
+
+
+def test_fallback_still_validates_k():
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        recommend([], [], popularity={"MILK": 40}, k=0)
+
+
+def test_fallback_still_validates_popularity():
+    with pytest.raises(ValueError, match="popularity"):
+        recommend([], [], popularity={"MILK": -1})
+
+
+# ---------------------------------------------------------------------------
+# recommend() interface
+# ---------------------------------------------------------------------------
 
 
 def test_recommend_validates_cart_before_ranking():

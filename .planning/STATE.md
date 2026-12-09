@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K2, S1–S4 complete and merged; L7 code merged via PR #21; K3 in PR #23, awaiting review
+**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K3, S1–S4 complete and merged; L7 code merged via PR #21; K4 popularity fallback in PR #24, awaiting review
 
 ## Phase Progress
 
@@ -11,7 +11,7 @@
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
-| Recommender & Evaluation | Week 4 | ⬜ Not started | — |
+| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K3 merged (contract, matching, ranking/explanations); K4 popularity fallback in PR; K5–K8 pending |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
 
@@ -46,8 +46,8 @@
 |------|--------|-------|
 | K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
 | K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — merged to main (PR #10) |
-| K3 | ✅ Complete | Ranking, duplicate resolution, top-K and explanation sentences in `rank_candidates()` + `recommend()` rule-match path + 43 tests — `feat/khushi` (PR #23 open, awaiting review); depends on P6 (merged, PR #19) |
-| K4 | ⬜ Pending | |
+| K3 | ✅ Complete | Ranking, duplicate resolution, top-K and explanation sentences in `rank_candidates()` + `recommend()` rule-match path + 43 tests — merged via PR #23 |
+| K4 | ✅ Complete | Popularity fallback in `recommend()` (cart exclusion, popularity-desc/product-asc order, top-K, neutral non-rule fields) + 14 tests — `feat/khushi` (PR #24 open, awaiting review) |
 | K5 | ⬜ Pending | Depends on P7 |
 | K6 | ⬜ Pending | Depends on K5 |
 | K7 | ⬜ Pending | Depends on K6 |
@@ -69,7 +69,7 @@
 
 ## Active PRs
 
-- PR #23: K3 — Ranking, duplicate resolution and explanation sentences (`feat/khushi` → `main`) — open, awaiting review
+- PR #24: K4 — Popularity-based cold-start fallback (`feat/khushi` → `main`) — open, awaiting review
 
 ## Merged PRs
 
@@ -120,8 +120,8 @@
   FP-Growth 2.205 s (2.63× slower). Both algorithms produced exactly identical
   rule DataFrames; Apriori remains the default. Full setup in
   `docs/fp_growth_comparison.md`
-- Task codes reflect actual state: L1–L6, P1–P6, K1–K2 and S1–S4
-  complete/merged; L7 code merged; K3 in PR #23; P7–P8, K4–K8,
+- Task codes reflect actual state: L1–L6, P1–P6, K1–K3 and S1–S4
+  complete/merged; L7 code merged; K4 in PR #24; P7–P8, K5–K8,
   S5–S10 pending
 - No illustrative results presented as real
 

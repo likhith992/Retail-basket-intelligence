@@ -90,7 +90,7 @@ None — all six requirements are active for the 6-week delivery.
 | DATA-02 | Week 2 | ⬜ Pending |
 | MINING-01 | Week 2 | ✅ Complete — P2 and P6 merged |
 | MINING-02 | Week 3 | 🟡 In progress — P3–P6 done; P7 cache pending |
-| REC-01 | Week 4 | ⬜ Pending |
+| REC-01 | Week 4 | 🟡 In progress — K1–K3 merged; K4 in review (PR #24); K8 fixture tests pending |
 | EVAL-01 | Week 4 | ⬜ Pending |
 
 **Coverage:**
@@ -101,4 +101,4 @@ None — all six requirements are active for the 6-week delivery.
 ---
 
 *Requirements defined: 2026-11-XX*
-*Last updated: 2026-12-09 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending.*
+*Last updated: 2026-12-09 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending; REC-01 has K1–K4 implemented (K4 in PR #24).*
