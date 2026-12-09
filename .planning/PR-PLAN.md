@@ -54,9 +54,9 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 |----|---------|-------|------------|------------|--------|
 | P1 | Study mlxtend APIs (`apriori`, `fpgrowth`, `association_rules`); design rule output schema | `src/mining.py`, `docs/rule_schema.md` | Rule schema documented; mlxtend APIs understood; output contract defined | — | ✅ Complete — PR #8 merged |
 | P2 | Implement static Apriori on cleaned UCI data; compute support/confidence/lift per rule | `src/mining.py`, `tests/test_mining.py` | Static Apriori runs on cleaned basket matrix; rule metrics computed; Tea→Biscuits fixture passes | L4 | ✅ Complete — PR #9 merged |
-| P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ✅ Complete — `feat/pragathi` (local, PR pending) |
-| P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ⬜ Ready — P3 complete, can start |
-| P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ⬜ Pending |
+| P3 | Split UCI date range into equal-length windows; enforce minimum basket count per window | `src/time_compare.py`, `tests/test_time_compare.py` | Date windows created; undersized windows flagged/skipped; window boundaries correct | L6 | ✅ Complete — pushed to `feat/pragathi` (PR pending) |
+| P4 | Mine Apriori per time window; match rules across windows by antecedent+consequent hash | `src/time_compare.py`, `tests/test_time_compare.py` | Rules mined per window with same thresholds; cross-window matching works | P3 | ✅ Complete — `feat/pragathi` (local, PR pending; window `min_support=0.025`) |
+| P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ⬜ Ready — P4 complete, can start |
 | P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ⬜ Pending |
 | P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json` | Precomputed rules loadable via cache; app loads precomputed rules instead of mining live | P6 | ⬜ Pending |
 | P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ⬜ Pending |
@@ -195,7 +195,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 ## Unresolved / Pending
 
 - UCI dataset downloaded & cleaned (L1-L2 complete)
-- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1–L4), src/mining.py (P1–P2), tests/test_mining.py (P2), src/recommender.py (K1–K2), tests/test_recommender.py (K1–K2), src/pipeline_integration.py + tests/test_pipeline.py (L5–L6), src/time_compare.py + tests/test_time_compare.py (P3, local)
+- Code written: src/data_loading.py, src/cleaning.py, src/basket_matrix.py (L1-L4), src/mining.py (P1-P2), tests/test_mining.py (P2), src/recommender.py (K1-K2), tests/test_recommender.py (K1-K2), src/pipeline_integration.py + tests/test_pipeline.py (L5-L6), src/time_compare.py + tests/test_time_compare.py (P3 pushed; P4 local)
 - Contracts #1–#7 not yet signed off
 - `requirements.txt` consolidated
 - `src/app.py` skeleton exists, not yet integrated with backend
@@ -225,4 +225,4 @@ Per the presentation prep guide: only demo what is actually built. Mark unfinish
 
 ---
 
-*Last updated: 2026-12-09 — L1–L6, P1–P2, K1–K2 complete and merged (PRs #8–#12); P3 implemented locally on `feat/pragathi`, awaiting commit/PR.*
+*Last updated: 2026-12-09 — L1–L6, P1–P2, K1–K2 complete and merged (PRs #8–#12); P3 pushed to `feat/pragathi` (PR pending); P4 implemented locally with a 0.025 window support default.*

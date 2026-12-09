@@ -5,15 +5,17 @@ Time-Window Construction for Time-Aware Rule Mining
 P3: split a cleaned transaction table into equal-duration, half-open time
 windows and flag windows that contain too few baskets.
 
-The window table produced here is the input contract for P4 (mine Apriori per
-window), P5 (rule lifecycle labels), P7 (precomputed store) and the Time
-Compare tab (S4).
+P4: mine Apriori independently inside each included window and match the
+resulting rules across windows by their stable antecedent+consequent hash.
+
+The window and rule tables produced here are the input contract for P5 (rule
+lifecycle labels), P7 (precomputed store) and the Time Compare tab (S4).
 
 Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
 
 References
 ----------
-- PR plan: ``.planning/PR-PLAN.md`` (P3)
+- PR plan: ``.planning/PR-PLAN.md`` (P3, P4)
 - Requirement: MINING-02 in ``.planning/REQUIREMENTS.md``
 - Rules produced per window: ``src/mining.py`` / ``docs/rule_schema.md``
 """
@@ -24,12 +26,30 @@ from typing import Any, TypedDict
 
 import pandas as pd
 
+from src.basket_matrix import build_basket_matrix
+from src.mining import (
+    DEFAULT_MAX_LEN,
+    DEFAULT_MIN_CONFIDENCE,
+    DEFAULT_MIN_LIFT,
+    DEFAULT_MIN_SUPPORT,
+    canonicalize_itemset,
+    empty_rules_frame,
+    make_rule_id,
+    mine_rules,
+    validate_thresholds,
+)
+
 
 #: Number of equal-duration windows used by default (roughly monthly on UCI).
 DEFAULT_N_WINDOWS: int = 12
 
 #: A window with fewer unique invoices than this is flagged, not dropped.
 DEFAULT_MIN_BASKETS: int = 50
+
+#: Default ``min_support`` for per-window mining. The static default (0.02)
+#: admits far too many itemsets in a window because each window has only a
+#: fraction of the dataset's baskets; 0.025 keeps the UCI rule set manageable.
+DEFAULT_WINDOW_MIN_SUPPORT: float = 0.025
 
 #: Columns of the window table returned by :func:`make_time_windows`.
 WINDOW_COLUMNS: tuple[str, ...] = (
@@ -39,6 +59,32 @@ WINDOW_COLUMNS: tuple[str, ...] = (
     "basket_count",
     "included",
     "reason",
+)
+
+#: Columns of the long per-window rule table from :func:`mine_window_rules`.
+WINDOW_RULE_COLUMNS: tuple[str, ...] = (
+    "window",
+    "rule_id",
+    "antecedent",
+    "consequent",
+    "support",
+    "confidence",
+    "lift",
+)
+
+#: Fixed (non-window) columns of :func:`match_rules_across_windows` output.
+MATCH_SUMMARY_COLUMNS: tuple[str, ...] = (
+    "rule_id",
+    "antecedent",
+    "consequent",
+    "appearances",
+    "windows_present",
+    "first_window",
+    "last_window",
+    "mean_support",
+    "mean_confidence",
+    "mean_lift",
+    "max_lift",
 )
 
 
@@ -337,12 +383,351 @@ def split_windows(
     }
 
 
+def _empty_window_rules_frame() -> pd.DataFrame:
+    """Return an empty long per-window rule frame."""
+    frame = empty_rules_frame()
+    frame.insert(0, "window", pd.Series(dtype="object"))
+    return frame.loc[:, list(WINDOW_RULE_COLUMNS)]
+
+
+def mine_window_rules(
+    df: pd.DataFrame,
+    windows: pd.DataFrame,
+    *,
+    min_support: float = DEFAULT_WINDOW_MIN_SUPPORT,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    min_lift: float = DEFAULT_MIN_LIFT,
+    max_len: int | None = DEFAULT_MAX_LEN,
+    min_product_frequency: int = 5,
+    date_column: str = "InvoiceDate",
+) -> pd.DataFrame:
+    """
+    Mine Apriori rules independently inside each included time window.
+
+    Every window uses the same thresholds, so differences between windows are
+    driven by the data rather than by changing parameters. Excluded
+    (undersized) windows from :func:`make_time_windows` are skipped. Products
+    are filtered per window with ``min_product_frequency``, matching the static
+    pipeline's rare-product rule but relative to that window's baskets.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Cleaned transactions with ``InvoiceNo``, ``StockCode`` and
+        ``date_column``. The input is never mutated.
+    windows : pandas.DataFrame
+        Window table from :func:`make_time_windows`, including ``included``.
+    min_support : float, optional
+        Minimum itemset support within each window, by default
+        :data:`DEFAULT_WINDOW_MIN_SUPPORT` (0.025). Passed unchanged to
+        :func:`src.mining.mine_rules` for every window.
+    min_confidence : float, optional
+        Passed unchanged to :func:`src.mining.mine_rules`.
+    min_lift : float, optional
+        Passed unchanged to :func:`src.mining.mine_rules`.
+    max_len : int or None, optional
+        Passed unchanged to :func:`src.mining.mine_rules`.
+    min_product_frequency : int, optional
+        Minimum number of baskets a product must appear in within a window,
+        by default 5. Must be an integer ``>= 1``.
+    date_column : str, optional
+        Timestamp column, by default ``"InvoiceDate"``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Long table with columns :data:`WINDOW_RULE_COLUMNS`: one row per rule
+        per window, in included-window order. Empty (with contract columns)
+        when no window produces a rule.
+
+    Raises
+    ------
+    ValueError
+        If the inputs are invalid, a threshold is invalid, or
+        ``min_product_frequency`` is invalid.
+
+    Notes
+    -----
+    ``rule_id`` is the stable antecedent+consequent hash from P1, so the same
+    rule mined in different windows carries the same ID. Use
+    :func:`match_rules_across_windows` to turn this long table into a
+    cross-window view.
+
+    ``min_support`` is a fraction of each window's own baskets. A window has
+    far fewer baskets than the full dataset, so the static ``0.02`` default
+    admits many more itemsets: on UCI it produced ~160k rule-window rows,
+    while ``0.025`` produced ~2k rows / ~1.3k unique rules. The window default
+    is therefore 0.025; tune it for the P7 cache/UI budget.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("df must be a pandas DataFrame")
+    if not isinstance(windows, pd.DataFrame):
+        raise ValueError("windows must be a pandas DataFrame")
+
+    _require_columns(
+        df,
+        ["InvoiceNo", "StockCode", date_column],
+        "transactions",
+    )
+    _require_columns(windows, ["included"], "windows")
+    validate_thresholds(
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+    )
+    _validate_int(min_product_frequency, "min_product_frequency", 1)
+
+    window_frames = split_windows(df, windows, date_column=date_column)
+    if not window_frames:
+        return _empty_window_rules_frame()
+
+    included_labels = windows.loc[
+        windows["included"].astype(bool), "window"
+    ].tolist()
+
+    parts: list[pd.DataFrame] = []
+    for label in included_labels:
+        transactions = window_frames.get(label)
+        if transactions is None or transactions.empty:
+            continue
+
+        matrix, _, _ = build_basket_matrix(
+            transactions,
+            min_product_frequency=min_product_frequency,
+        )
+        if matrix.shape[1] == 0:
+            continue
+
+        rules = mine_rules(
+            matrix,
+            min_support=min_support,
+            min_confidence=min_confidence,
+            min_lift=min_lift,
+            max_len=max_len,
+        )
+        if rules.empty:
+            continue
+
+        rules = rules.copy()
+        rules.insert(0, "window", label)
+        parts.append(rules)
+
+    if not parts:
+        return _empty_window_rules_frame()
+
+    result = pd.concat(parts, ignore_index=True)
+    return result.loc[:, list(WINDOW_RULE_COLUMNS)].reset_index(drop=True)
+
+
+def _empty_match_frame(labels: list[str]) -> pd.DataFrame:
+    """Return an empty cross-window rule frame with window columns."""
+    columns = [
+        *MATCH_SUMMARY_COLUMNS[:3],
+        *labels,
+        *MATCH_SUMMARY_COLUMNS[3:],
+    ]
+    data: dict[str, pd.Series] = {}
+    for column in columns:
+        if column in labels:
+            data[column] = pd.Series(dtype="bool")
+        elif column == "appearances":
+            data[column] = pd.Series(dtype="int64")
+        elif column in (
+            "mean_support",
+            "mean_confidence",
+            "mean_lift",
+            "max_lift",
+        ):
+            data[column] = pd.Series(dtype="float64")
+        else:
+            data[column] = pd.Series(dtype="object")
+    return pd.DataFrame(data, columns=columns)
+
+
+def match_rules_across_windows(
+    per_window_rules: pd.DataFrame,
+    windows: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """
+    Match rules across windows by their antecedent+consequent hash.
+
+    The rule ID is recomputed from each rule's canonical antecedent and
+    consequent, so input IDs are not trusted and rules with the same content
+    always land in the same row. Presence is recorded for every window in
+    ``windows`` (including windows where the rule never fired), which is the
+    input P5 needs to label rules as stable, emerging, fading or seasonal.
+
+    Parameters
+    ----------
+    per_window_rules : pandas.DataFrame
+        Long table from :func:`mine_window_rules` with columns
+        ``window, rule_id, antecedent, consequent, support, confidence, lift``.
+    windows : pandas.DataFrame or None, optional
+        Window table from :func:`make_time_windows`. Its ``window`` order
+        defines the presence columns and ``first_window``/``last_window``.
+        When omitted, window labels are derived from ``per_window_rules`` and
+        sorted lexicographically.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per unique rule. Columns are ``rule_id``, ``antecedent``,
+        ``consequent``, one Boolean column per window, then ``appearances``,
+        ``windows_present``, ``first_window``, ``last_window``,
+        ``mean_support``, ``mean_confidence``, ``mean_lift`` and ``max_lift``.
+        Means are over windows where the rule is present. Rows are sorted by
+        ``appearances`` (descending), ``mean_lift`` (descending) and
+        ``rule_id`` (ascending).
+
+    Raises
+    ------
+    ValueError
+        If an input is not a DataFrame, a required column is missing, a
+        metric is non-numeric or missing, a rule is invalid, a rule/window
+        pair is duplicated, or a rule refers to a window not in ``windows``.
+
+    Notes
+    -----
+    A rule that appears in a window is marked ``True`` for that window. A rule
+    absent from a window is ``False``; it is not treated as a missing value.
+    """
+    if not isinstance(per_window_rules, pd.DataFrame):
+        raise ValueError("per_window_rules must be a pandas DataFrame")
+
+    _require_columns(
+        per_window_rules,
+        ["window", "rule_id", "antecedent", "consequent", "support", "confidence", "lift"],
+        "per_window_rules",
+    )
+
+    if windows is not None:
+        if not isinstance(windows, pd.DataFrame):
+            raise ValueError("windows must be a pandas DataFrame or None")
+        _require_columns(windows, ["window"], "windows")
+        labels = windows["window"].tolist()
+        if any(not isinstance(label, str) or label == "" for label in labels):
+            raise ValueError("windows.window must contain non-empty strings")
+        if len(labels) != len(set(labels)):
+            raise ValueError("windows.window must be unique")
+    else:
+        labels = sorted(
+            per_window_rules["window"].dropna().unique().tolist()
+        )
+
+    if per_window_rules.empty:
+        return _empty_match_frame(labels)
+
+    for metric in ("support", "confidence", "lift"):
+        if not pd.api.types.is_numeric_dtype(per_window_rules[metric]):
+            raise ValueError(f"per_window_rules.{metric} must be numeric")
+        if per_window_rules[metric].isna().any():
+            raise ValueError(
+                f"per_window_rules.{metric} must not contain missing values"
+            )
+
+    rule_windows = per_window_rules["window"].tolist()
+    if any(not isinstance(label, str) or label == "" for label in rule_windows):
+        raise ValueError(
+            "per_window_rules.window must contain non-empty strings"
+        )
+    unknown = sorted(set(rule_windows) - set(labels))
+    if unknown:
+        raise ValueError(
+            "per_window_rules contains unknown window(s): "
+            + ", ".join(unknown)
+        )
+
+    records: dict[str, dict[str, Any]] = {}
+    for row in per_window_rules.itertuples(index=False):
+        antecedent = canonicalize_itemset(row.antecedent)
+        consequent = canonicalize_itemset(row.consequent)
+        rule_id = make_rule_id(antecedent, consequent)
+
+        entry = records.get(rule_id)
+        if entry is None:
+            entry = {
+                "rule_id": rule_id,
+                "antecedent": antecedent,
+                "consequent": consequent,
+                "metrics": {},
+            }
+            records[rule_id] = entry
+        if row.window in entry["metrics"]:
+            raise ValueError(
+                f"duplicate rule {rule_id} in window {row.window}"
+            )
+        entry["metrics"][row.window] = (
+            float(row.support),
+            float(row.confidence),
+            float(row.lift),
+        )
+
+    rows: list[dict[str, Any]] = []
+    for entry in records.values():
+        metrics = entry["metrics"]
+        present = [label for label in labels if label in metrics]
+        values = [metrics[label] for label in present]
+
+        record: dict[str, Any] = {
+            "rule_id": entry["rule_id"],
+            "antecedent": entry["antecedent"],
+            "consequent": entry["consequent"],
+        }
+        for label in labels:
+            record[label] = label in metrics
+        record.update(
+            {
+                "appearances": len(present),
+                "windows_present": present,
+                "first_window": present[0] if present else None,
+                "last_window": present[-1] if present else None,
+                "mean_support": sum(value[0] for value in values)
+                / len(values),
+                "mean_confidence": sum(value[1] for value in values)
+                / len(values),
+                "mean_lift": sum(value[2] for value in values)
+                / len(values),
+                "max_lift": max(value[2] for value in values),
+            }
+        )
+        rows.append(record)
+
+    columns = [
+        *MATCH_SUMMARY_COLUMNS[:3],
+        *labels,
+        *MATCH_SUMMARY_COLUMNS[3:],
+    ]
+    result = pd.DataFrame(rows, columns=columns)
+    for label in labels:
+        result[label] = result[label].astype(bool)
+    result["appearances"] = result["appearances"].astype("int64")
+    for metric in (
+        "mean_support",
+        "mean_confidence",
+        "mean_lift",
+        "max_lift",
+    ):
+        result[metric] = result[metric].astype("float64")
+
+    return result.sort_values(
+        ["appearances", "mean_lift", "rule_id"],
+        ascending=[False, False, True],
+        kind="mergesort",
+    ).reset_index(drop=True)
+
+
 __all__ = [
     "DEFAULT_MIN_BASKETS",
     "DEFAULT_N_WINDOWS",
+    "DEFAULT_WINDOW_MIN_SUPPORT",
+    "MATCH_SUMMARY_COLUMNS",
     "WINDOW_COLUMNS",
+    "WINDOW_RULE_COLUMNS",
     "TimeWindow",
     "assign_windows",
     "make_time_windows",
+    "match_rules_across_windows",
+    "mine_window_rules",
     "split_windows",
 ]

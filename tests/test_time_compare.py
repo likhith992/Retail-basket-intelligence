@@ -8,12 +8,18 @@ data file. The real-data smoke run is done separately after implementation.
 import pandas as pd
 import pytest
 
+from src.mining import make_rule_id
 from src.time_compare import (
     DEFAULT_MIN_BASKETS,
     DEFAULT_N_WINDOWS,
+    DEFAULT_WINDOW_MIN_SUPPORT,
+    MATCH_SUMMARY_COLUMNS,
     WINDOW_COLUMNS,
+    WINDOW_RULE_COLUMNS,
     assign_windows,
     make_time_windows,
+    match_rules_across_windows,
+    mine_window_rules,
     split_windows,
 )
 
@@ -24,6 +30,95 @@ def make_transactions(dates, invoices=None) -> pd.DataFrame:
     if invoices is None:
         invoices = [f"INV{index:03d}" for index in range(len(dates))]
     return pd.DataFrame({"InvoiceNo": invoices, "InvoiceDate": dates})
+
+
+def make_windowed_transactions() -> pd.DataFrame:
+    """Build three windows with overlapping and window-specific rules."""
+    rows: list[dict[str, object]] = []
+
+    def add(invoice: str, date: str, stockcodes: list[str]) -> None:
+        for stockcode in stockcodes:
+            rows.append(
+                {
+                    "InvoiceNo": invoice,
+                    "StockCode": stockcode,
+                    "InvoiceDate": date,
+                }
+            )
+
+    # W01: 6 TEA + BISCUITS, 4 MILK.
+    for index in range(6):
+        add(f"W1-{index:02d}", "2024-01-01 10:00", ["TEA", "BISCUITS"])
+    for index in range(4):
+        add(f"W1-M{index}", "2024-01-01 10:00", ["MILK"])
+
+    # W02: 6 COFFEE + CAKE, 4 MILK.
+    for index in range(6):
+        add(f"W2-{index:02d}", "2024-03-01 10:00", ["COFFEE", "CAKE"])
+    for index in range(4):
+        add(f"W2-M{index}", "2024-03-01 10:00", ["MILK"])
+
+    # W03: 5 TEA + BISCUITS, 5 BREAD + BUTTER.
+    for index in range(5):
+        add(f"W3-{index:02d}", "2024-05-01 10:00", ["TEA", "BISCUITS"])
+    for index in range(5):
+        add(f"W3-B{index}", "2024-05-01 10:00", ["BREAD", "BUTTER"])
+
+    return pd.DataFrame(rows)
+
+
+def canonical(items) -> list[str]:
+    """Canonicalize a rule side for assertions."""
+    return sorted(items)
+
+
+def get_rule_row(
+    frame: pd.DataFrame,
+    antecedent: list[str],
+    consequent: list[str],
+):
+    """Return the single cross-window row for a rule."""
+    matches = frame[
+        frame["antecedent"].apply(lambda items: canonical(items) == antecedent)
+        & frame["consequent"].apply(
+            lambda items: canonical(items) == consequent
+        )
+    ]
+    assert len(matches) == 1, (
+        f"expected one {antecedent} -> {consequent} row, got {len(matches)}"
+    )
+    return matches.iloc[0]
+
+
+def get_window_rule(
+    frame: pd.DataFrame,
+    window: str,
+    antecedent: list[str],
+    consequent: list[str],
+):
+    """Return the single per-window row for a rule."""
+    subset = frame[frame["window"] == window]
+    return get_rule_row(subset, antecedent, consequent)
+
+
+def make_p4_rules() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return ``(transactions, windows)`` for the P4 fixture."""
+    transactions = make_windowed_transactions()
+    windows = make_time_windows(transactions, n_windows=3, min_baskets=1)
+    return transactions, windows
+
+
+def mine_p4_rules(transactions: pd.DataFrame, windows: pd.DataFrame) -> pd.DataFrame:
+    """Mine the P4 fixture with deliberately low synthetic thresholds."""
+    return mine_window_rules(
+        transactions,
+        windows,
+        min_support=0.5,
+        min_confidence=0.5,
+        min_lift=1.0,
+        max_len=3,
+        min_product_frequency=1,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +380,237 @@ def test_output_is_deterministic():
     second = make_time_windows(df, n_windows=4, min_baskets=1)
 
     pd.testing.assert_frame_equal(first, second)
+
+
+# ---------------------------------------------------------------------------
+# P4: per-window mining and cross-window matching
+# ---------------------------------------------------------------------------
+
+
+def test_window_mining_uses_a_manageable_default_support():
+    assert DEFAULT_WINDOW_MIN_SUPPORT == 0.025
+
+
+def test_mine_window_rules_columns_and_window_counts():
+    transactions, windows = make_p4_rules()
+
+    rules = mine_p4_rules(transactions, windows)
+
+    assert list(rules.columns) == list(WINDOW_RULE_COLUMNS)
+    assert set(rules["window"]) == {"W01", "W02", "W03"}
+    assert rules.groupby("window").size().to_dict() == {
+        "W01": 2,
+        "W02": 2,
+        "W03": 4,
+    }
+
+
+def test_each_window_uses_the_same_thresholds_but_own_metrics():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+
+    w01 = get_window_rule(rules, "W01", ["TEA"], ["BISCUITS"])
+    w03 = get_window_rule(rules, "W03", ["TEA"], ["BISCUITS"])
+
+    assert w01["support"] == pytest.approx(0.6)
+    assert w03["support"] == pytest.approx(0.5)
+    assert w01["confidence"] == pytest.approx(1.0)
+    assert w03["confidence"] == pytest.approx(1.0)
+    assert w01["lift"] == pytest.approx(1.0 / 0.6)
+    assert w03["lift"] == pytest.approx(2.0)
+
+
+def test_match_rules_records_presence_and_summary():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+
+    matrix = match_rules_across_windows(rules, windows)
+
+    expected_columns = [
+        *MATCH_SUMMARY_COLUMNS[:3],
+        "W01",
+        "W02",
+        "W03",
+        *MATCH_SUMMARY_COLUMNS[3:],
+    ]
+    assert list(matrix.columns) == expected_columns
+    assert len(matrix) == 6
+
+    tea = get_rule_row(matrix, ["TEA"], ["BISCUITS"])
+    assert tea["rule_id"] == make_rule_id(["TEA"], ["BISCUITS"])
+    assert [bool(tea[label]) for label in ("W01", "W02", "W03")] == [
+        True,
+        False,
+        True,
+    ]
+    assert int(tea["appearances"]) == 2
+    assert tea["windows_present"] == ["W01", "W03"]
+    assert tea["first_window"] == "W01"
+    assert tea["last_window"] == "W03"
+    assert tea["mean_support"] == pytest.approx((0.6 + 0.5) / 2)
+    assert tea["mean_lift"] == pytest.approx((1.0 / 0.6 + 2.0) / 2)
+    assert tea["max_lift"] == pytest.approx(2.0)
+
+    reverse = get_rule_row(matrix, ["BISCUITS"], ["TEA"])
+    assert reverse["rule_id"] != tea["rule_id"]
+
+    emerging = get_rule_row(matrix, ["BREAD"], ["BUTTER"])
+    assert [bool(emerging[label]) for label in ("W01", "W02", "W03")] == [
+        False,
+        False,
+        True,
+    ]
+    assert int(emerging["appearances"]) == 1
+    assert emerging["first_window"] == "W03"
+    assert emerging["last_window"] == "W03"
+
+    coffee = get_rule_row(matrix, ["COFFEE"], ["CAKE"])
+    assert [bool(coffee[label]) for label in ("W01", "W02", "W03")] == [
+        False,
+        True,
+        False,
+    ]
+
+
+def test_match_recomputes_rule_id_from_antecedent_and_consequent():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+    tampered = rules.copy()
+    tampered["rule_id"] = "R-000000000000"
+
+    matrix = match_rules_across_windows(tampered, windows)
+
+    assert len(matrix) == 6
+    tea = get_rule_row(matrix, ["TEA"], ["BISCUITS"])
+    assert tea["rule_id"] == make_rule_id(["TEA"], ["BISCUITS"])
+    assert int(tea["appearances"]) == 2
+
+
+def test_match_without_windows_derives_labels_from_rules():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+
+    matrix = match_rules_across_windows(rules)
+
+    assert list(matrix.columns)[3:6] == ["W01", "W02", "W03"]
+    tea = get_rule_row(matrix, ["TEA"], ["BISCUITS"])
+    assert [bool(tea[label]) for label in ("W01", "W02", "W03")] == [
+        True,
+        False,
+        True,
+    ]
+
+
+def test_match_keeps_presence_columns_for_zero_rule_windows():
+    transactions, _ = make_p4_rules()
+    windows = make_time_windows(transactions, n_windows=4, min_baskets=1)
+    rules = mine_p4_rules(transactions, windows)
+
+    matrix = match_rules_across_windows(rules, windows)
+
+    assert "W03" in matrix.columns
+    assert "W04" in matrix.columns
+    assert not matrix["W03"].any()
+    assert matrix["W04"].any()
+
+
+def test_empty_mining_and_matching_keep_contract_columns():
+    transactions, windows = make_p4_rules()
+
+    rules = mine_window_rules(
+        transactions,
+        windows,
+        min_support=0.99,
+        min_product_frequency=1,
+    )
+    matrix = match_rules_across_windows(rules, windows)
+
+    assert rules.empty
+    assert list(rules.columns) == list(WINDOW_RULE_COLUMNS)
+    assert matrix.empty
+    assert "W01" in matrix.columns
+    assert matrix["W01"].dtype == bool
+    assert matrix["appearances"].dtype == "int64"
+    assert matrix["mean_lift"].dtype == "float64"
+
+
+def test_mine_window_rules_validation():
+    transactions, windows = make_p4_rules()
+
+    with pytest.raises(ValueError, match="StockCode"):
+        mine_window_rules(transactions.drop(columns=["StockCode"]), windows)
+
+    with pytest.raises(ValueError, match="min_product_frequency"):
+        mine_window_rules(transactions, windows, min_product_frequency=0)
+
+    with pytest.raises(ValueError, match="min_product_frequency"):
+        mine_window_rules(transactions, windows, min_product_frequency=True)
+
+    with pytest.raises(ValueError, match="min_support"):
+        mine_window_rules(transactions, windows, min_support=1.5)
+
+    with pytest.raises(ValueError, match="included"):
+        mine_window_rules(transactions, windows.drop(columns=["included"]))
+
+
+def test_match_rules_validation():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+
+    with pytest.raises(ValueError, match="DataFrame"):
+        match_rules_across_windows("not a dataframe")
+
+    with pytest.raises(ValueError, match="consequent"):
+        match_rules_across_windows(rules.drop(columns=["consequent"]))
+
+    with pytest.raises(ValueError, match="DataFrame"):
+        match_rules_across_windows(rules, "not a dataframe")
+
+    unknown = rules.copy()
+    unknown.loc[unknown.index[0], "window"] = "W99"
+    with pytest.raises(ValueError, match="unknown window"):
+        match_rules_across_windows(unknown, windows)
+
+    non_numeric = rules.copy()
+    non_numeric["support"] = non_numeric["support"].astype(str)
+    with pytest.raises(ValueError, match="numeric"):
+        match_rules_across_windows(non_numeric, windows)
+
+    missing_metric = rules.copy()
+    missing_metric.loc[missing_metric.index[0], "lift"] = float("nan")
+    with pytest.raises(ValueError, match="missing values"):
+        match_rules_across_windows(missing_metric, windows)
+
+    duplicate = pd.concat([rules, rules.iloc[[0]]], ignore_index=True)
+    with pytest.raises(ValueError, match="duplicate"):
+        match_rules_across_windows(duplicate, windows)
+
+
+def test_p4_inputs_are_not_mutated():
+    transactions, windows = make_p4_rules()
+    transactions_before = transactions.copy(deep=True)
+    windows_before = windows.copy(deep=True)
+
+    rules = mine_p4_rules(transactions, windows)
+
+    pd.testing.assert_frame_equal(transactions, transactions_before)
+    pd.testing.assert_frame_equal(windows, windows_before)
+
+    rules_before = rules.copy(deep=True)
+    match_rules_across_windows(rules, windows)
+    pd.testing.assert_frame_equal(rules, rules_before)
+
+
+def test_p4_output_is_deterministic():
+    transactions, windows = make_p4_rules()
+
+    first_rules = mine_p4_rules(transactions, windows)
+    second_rules = mine_p4_rules(transactions, windows)
+    pd.testing.assert_frame_equal(first_rules, second_rules)
+
+    first_matrix = match_rules_across_windows(first_rules, windows)
+    second_matrix = match_rules_across_windows(second_rules, windows)
+    pd.testing.assert_frame_equal(first_matrix, second_matrix)
 
 
 if __name__ == "__main__":
