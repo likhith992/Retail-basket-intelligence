@@ -18,6 +18,7 @@ from src.evaluation import (
     TimeSplit,
     build_holdout,
     compute_hit_rate_at_k,
+    evaluate,
     mine_holdout_rules,
     split_train_test,
 )
@@ -502,6 +503,141 @@ def test_holdout_then_hit_rate_integration():
     assert 0.0 <= result.hit_rate_at_k <= 1.0
     assert result.k == 5
     assert result.baseline_hit_rate_at_k is None
+    assert result.n_eligible_baskets >= 1
+    assert len(result.details) >= result.n_eligible_baskets
+
+
+# ---------------------------------------------------------------------------
+# K7: most-popular baseline comparison
+# ---------------------------------------------------------------------------
+
+
+def test_baseline_suggestions_orders_by_popularity_desc_then_product_asc():
+    from src.evaluation import _baseline_suggestions
+
+    result = _baseline_suggestions([], {"B": 10, "C": 20, "A": 10}, 10)
+
+    assert result == ["C", "A", "B"]
+
+
+def test_baseline_suggestions_excludes_cart_items():
+    from src.evaluation import _baseline_suggestions
+
+    result = _baseline_suggestions(["MILK"], {"MILK": 100, "BREAD": 50, "CAKE": 10}, 10)
+
+    assert result == ["BREAD", "CAKE"]
+
+
+def test_baseline_suggestions_truncates_to_k():
+    from src.evaluation import _baseline_suggestions
+
+    result = _baseline_suggestions([], {"A": 3, "B": 2, "C": 1}, k=2)
+
+    assert result == ["A", "B"]
+
+
+def test_baseline_suggestions_empty_when_no_eligible_products():
+    from src.evaluation import _baseline_suggestions
+
+    assert _baseline_suggestions(["MILK"], {"MILK": 10}, 5) == []
+
+
+def test_evaluate_returns_rule_and_baseline_hit_rates():
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+        ],
+        records=[
+            make_rule("R1", ["TEA"], ["BISCUITS"]),
+            make_rule("R2", ["BISCUITS"], ["TEA"]),
+        ],
+    )
+    result = evaluate(holdout, k=3)
+
+    assert isinstance(result, HitRateResult)
+    assert result.k == 3
+    assert result.baseline_hit_rate_at_k is not None
+    assert result.n_eligible_baskets == 1
+    assert len(result.details) == 2  # one leave-one-out case per product
+
+
+def test_evaluate_baseline_uses_popularity_not_rules():
+    """Baseline hit can differ from rule-based hit."""
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+            {"InvoiceNo": "E1", "StockCode": "MILK", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 2.0},
+        ],
+        # No rule matches BISCUITS or MILK when hidden.
+        records=[make_rule("R1", ["TEA"], ["CAKE"])],
+    )
+    result = evaluate(holdout, k=3)
+
+    # Cart items are excluded from baseline, so each hidden item's
+    # baseline recommendation is the other two by popularity.
+    assert all("baseline_recommended" in d for d in result.details)
+    assert all("baseline_hit" in d for d in result.details)
+
+
+def test_evaluate_no_eligible_baskets_zero_rates():
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    result = evaluate(holdout, k=3)
+
+    assert result.n_eligible_baskets == 0
+    assert len(result.details) == 0
+    assert result.hit_rate_at_k == 0.0
+    assert result.baseline_hit_rate_at_k == 0.0
+
+
+def test_evaluate_empty_test_zero_rates():
+    holdout = make_holdout(test_rows=[], records=[make_rule("R1", ["TEA"], ["BISCUITS"])])
+    result = evaluate(holdout, k=3)
+
+    assert result.hit_rate_at_k == 0.0
+    assert result.baseline_hit_rate_at_k == 0.0
+
+
+def test_evaluate_rejects_bad_holdout():
+    with pytest.raises(ValueError, match="HoldoutResult"):
+        evaluate("not a holdout", k=3)  # type: ignore[arg-type]
+
+
+def test_evaluate_rejects_bad_k():
+    holdout = make_holdout(
+        test_rows=[
+            {"InvoiceNo": "E1", "StockCode": "TEA", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.0},
+            {"InvoiceNo": "E1", "StockCode": "BISCUITS", "InvoiceDate": "2024-01-05", "Quantity": 1, "UnitPrice": 1.5},
+        ],
+        records=[make_rule("R1", ["TEA"], ["BISCUITS"])],
+    )
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        evaluate(holdout, k=0)
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        evaluate(holdout, k=True)
+
+
+# ---------------------------------------------------------------------------
+# Integration: build_holdout + evaluate
+# ---------------------------------------------------------------------------
+
+
+def test_holdout_then_evaluate_integration():
+    """End-to-end: split, mine on train, compare rule vs baseline on test."""
+    df = make_dated_transactions()
+    holdout = build_holdout(df, train_fraction=0.7, min_product_frequency=1)
+    result = evaluate(holdout, k=5)
+
+    assert isinstance(result, HitRateResult)
+    assert 0.0 <= result.hit_rate_at_k <= 1.0
+    assert 0.0 <= result.baseline_hit_rate_at_k <= 1.0
+    assert result.k == 5
     assert result.n_eligible_baskets >= 1
     assert len(result.details) >= result.n_eligible_baskets
 

@@ -6,7 +6,7 @@ test period (later), enforcing that no future data leaks into training.
 Mines association rules on the training period only.
 
 K5 delivers the chronological holdout. K6 adds hit-rate @ K computation;
-K7 adds the popularity baseline comparison.
+K7 adds the popularity baseline comparison via :func:`evaluate`.
 
 Owned by: Khushi K Kantaria (4JK24CS056) — Cart Recommender & Hit-Rate Evaluation
 
@@ -14,13 +14,13 @@ References
 ----------
 - Contract: ``.planning/contracts/evaluation_schema.md``
 - Requirement: EVAL-01 in ``.planning/REQUIREMENTS.md``
-- Consumers: K6 (hit-rate @ K), K7 (baseline comparison), S6 (Evaluation tab)
+- Consumers: K6 (hit-rate @ K), K7 (baseline comparison via `evaluate`), S6 (Evaluation tab)
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -380,6 +380,28 @@ def _validate_k(k: Any) -> int:
     return k
 
 
+def _baseline_suggestions(
+    cart: list[str],
+    popularity: Mapping[str, float],
+    k: int,
+) -> list[str]:
+    """
+    Top-``k`` most-popular products not already in the cart (K7 baseline).
+
+    Products are ordered by popularity descending, then product ascending for
+    deterministic ties. Cart items are excluded so the baseline never
+    suggests what the user already has.
+    """
+    cart_set = set(cart)
+    eligible = [
+        (product, score)
+        for product, score in popularity.items()
+        if product not in cart_set
+    ]
+    eligible.sort(key=lambda item: (-item[1], item[0]))
+    return [product for product, _score in eligible[:k]]
+
+
 def _popularity_from_train(train_df: pd.DataFrame) -> dict[str, float]:
     """
     StockCode → number of distinct training baskets containing it.
@@ -494,6 +516,117 @@ def compute_hit_rate_at_k(
     )
 
 
+def evaluate(
+    holdout: HoldoutResult,
+    *,
+    k: int = DEFAULT_K,
+) -> HitRateResult:
+    """
+    Compare rule-based hit rate @ K vs most-popular baseline (K7).
+
+    Runs the same leave-one-out evaluations as :func:`compute_hit_rate_at_k`
+    on the eligible test baskets, but for each case also computes the
+    most-popular baseline: the top-``k`` products from training-period
+    popularity, excluding cart items, ordered by popularity descending then
+    product ascending. A baseline hit is counted when the held-out product
+    appears in the baseline suggestions.
+
+    ``baseline_hit_rate_at_k`` is ``baseline_hits / n_cases`` using the same
+    denominator as the rule-based rate, so the two are directly comparable.
+    When no basket is eligible, both rates are ``0.0``.
+
+    Parameters
+    ----------
+    holdout : HoldoutResult
+        Output of :func:`build_holdout` (K5).
+    k : int, optional
+        Number of top suggestions, by default :data:`DEFAULT_K`.
+
+    Returns
+    -------
+    HitRateResult
+        Both ``hit_rate_at_k`` (rule-based) and
+        ``baseline_hit_rate_at_k`` (most-popular), plus per-case details that
+        include ``baseline_recommended`` and ``baseline_hit``.
+
+    Raises
+    ------
+    ValueError
+        If ``holdout`` is not a :class:`HoldoutResult` or ``k`` is invalid.
+    """
+    if not isinstance(holdout, HoldoutResult):
+        raise ValueError("holdout must be a HoldoutResult")
+    _validate_k(k)
+
+    test_df = holdout.split.test
+    records = holdout.records
+    popularity = _popularity_from_train(holdout.split.train)
+
+    n_eligible_baskets = 0
+    n_cases = 0
+    n_rule_hits = 0
+    n_baseline_hits = 0
+    details: list[dict[str, Any]] = []
+
+    for _invoice, basket in test_df.groupby("InvoiceNo"):
+        products = list(
+            dict.fromkeys(str(code) for code in basket["StockCode"].tolist())
+        )
+        if len(products) < 2:
+            continue  # not eligible: hiding one item would leave an empty cart
+        n_eligible_baskets += 1
+
+        for hidden_item in products:
+            cart = [p for p in products if p != hidden_item]
+
+            # Rule-based recommendation (K6 path).
+            rule_result = recommend(
+                cart,
+                records,
+                k=k,
+                popularity=popularity,
+            )
+            rule_recommended = [
+                suggestion["product"] for suggestion in rule_result["suggestions"]
+            ]
+            rule_hit = hidden_item in rule_recommended
+
+            # Most-popular baseline (K7).
+            baseline_recommended = _baseline_suggestions(cart, popularity, k)
+            baseline_hit = hidden_item in baseline_recommended
+
+            n_cases += 1
+            if rule_hit:
+                n_rule_hits += 1
+            if baseline_hit:
+                n_baseline_hits += 1
+            details.append(
+                {
+                    "invoice": str(_invoice),
+                    "hidden_item": hidden_item,
+                    "cart": cart,
+                    "recommended": rule_recommended,
+                    "baseline_recommended": baseline_recommended,
+                    "hit": bool(rule_hit),
+                    "baseline_hit": bool(baseline_hit),
+                }
+            )
+
+    hit_rate_at_k = (n_rule_hits / n_cases) if n_cases else 0.0
+    baseline_hit_rate_at_k = (n_baseline_hits / n_cases) if n_cases else 0.0
+
+    return HitRateResult(
+        train_period=holdout.split.train_period,
+        test_period=holdout.split.test_period,
+        k=k,
+        hit_rate_at_k=hit_rate_at_k,
+        baseline_hit_rate_at_k=baseline_hit_rate_at_k,
+        n_eligible_baskets=n_eligible_baskets,
+        n_hits=n_rule_hits,
+        details=details,
+    )
+
+
 __all__ = [
     "TimeSplit",
     "HoldoutResult",
@@ -502,4 +635,5 @@ __all__ = [
     "mine_holdout_rules",
     "build_holdout",
     "compute_hit_rate_at_k",
+    "evaluate",
 ]
