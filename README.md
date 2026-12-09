@@ -18,5 +18,7 @@ UCI Online Retail (Dataset 352, DOI: 10.24432/C5BW33)
 ```bash
 pip install -r requirements.txt
 streamlit run src/app.py
-Plan
+```
+
+## Plan
 See .planning/PROJECT_PLAN.md for week-by-week execution plan and task breakdown.
