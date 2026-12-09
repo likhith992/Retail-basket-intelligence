@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P5, K1–K2, S1–S4 complete and merged; L7 code merged via PR #21; P6 PR #19 open
+**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K2, S1–S4 complete and merged; L7 code merged via PR #21; K3 in PR #23, awaiting review
 
 ## Phase Progress
 
@@ -10,7 +10,7 @@
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
-| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (PR #19 open); S4 — Time Compare tab (merged, PR #20) |
+| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
@@ -37,7 +37,7 @@
 | P3 | ✅ Complete | Equal-length windows + minimum basket flag in `src/time_compare.py` + 27 tests (`tests/test_time_compare.py`) — merged to main (PR #14) |
 | P4 | ✅ Complete | Per-window Apriori + cross-window matching in `src/time_compare.py` + 12 tests — merged to main (PR #16); default window `min_support=0.025` |
 | P5 | ✅ Complete | Lifecycle labels (stable/emerging/fading/seasonal) in `src/time_compare.py` + 8 tests — merged to main (PR #18) |
-| P6 | ✅ Complete | Optional FP-Growth in `mine_rules(..., algorithm="fpgrowth")`, `mine_rules_fpgrowth()` and `mine_window_rules(..., algorithm="fpgrowth")` + 11 tests + `docs/fp_growth_comparison.md` — PR #19 open, awaiting review |
+| P6 | ✅ Complete | Optional FP-Growth in `mine_rules(..., algorithm="fpgrowth")`, `mine_rules_fpgrowth()` and `mine_window_rules(..., algorithm="fpgrowth")` + 11 tests + `docs/fp_growth_comparison.md` — merged via PR #19 |
 | P7 | ⬜ Ready | Depends on P6 (complete locally) |
 | P8 | ⬜ Pending | |
 
@@ -46,7 +46,7 @@
 |------|--------|-------|
 | K1 | ✅ Complete | Recommender contract (`src/recommender.py`, `docs/recommender_contract.md`) — merged to main (PR #6) |
 | K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — merged to main (PR #10) |
-| K3 | ⬜ Pending | Depends on P6 |
+| K3 | ✅ Complete | Ranking, duplicate resolution, top-K and explanation sentences in `rank_candidates()` + `recommend()` rule-match path + 43 tests — `feat/khushi` (PR #23 open, awaiting review); depends on P6 (merged, PR #19) |
 | K4 | ⬜ Pending | |
 | K5 | ⬜ Pending | Depends on P7 |
 | K6 | ⬜ Pending | Depends on K5 |
@@ -69,7 +69,7 @@
 
 ## Active PRs
 
-- PR #19: P6 — Optional FP-Growth comparison + runtime documentation (`feat/pragathi` → `main`) — open, awaiting review
+- PR #23: K3 — Ranking, duplicate resolution and explanation sentences (`feat/khushi` → `main`) — open, awaiting review
 
 ## Merged PRs
 
@@ -120,8 +120,8 @@
   FP-Growth 2.205 s (2.63× slower). Both algorithms produced exactly identical
   rule DataFrames; Apriori remains the default. Full setup in
   `docs/fp_growth_comparison.md`
-- Task codes reflect actual state: L1–L6, P1–P5, K1–K2 and S1–S4
-  complete/merged; L7 code merged; P6 PR #19 open; P7–P8, K3–K8,
+- Task codes reflect actual state: L1–L6, P1–P6, K1–K2 and S1–S4
+  complete/merged; L7 code merged; K3 in PR #23; P7–P8, K4–K8,
   S5–S10 pending
 - No illustrative results presented as real
 

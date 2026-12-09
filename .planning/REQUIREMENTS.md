@@ -88,7 +88,7 @@ None — all six requirements are active for the 6-week delivery.
 |-------------|-------|--------|
 | DATA-01 | Week 1 | ⬜ Pending |
 | DATA-02 | Week 2 | ⬜ Pending |
-| MINING-01 | Week 2 | ✅ Complete — P2 merged; P6 FP-Growth in PR #19 |
+| MINING-01 | Week 2 | ✅ Complete — P2 and P6 merged |
 | MINING-02 | Week 3 | 🟡 In progress — P3–P6 done; P7 cache pending |
 | REC-01 | Week 4 | ⬜ Pending |
 | EVAL-01 | Week 4 | ⬜ Pending |

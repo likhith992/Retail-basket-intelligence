@@ -1,11 +1,15 @@
 """
-Unit tests for the recommender contract (K1) and antecedent matching (K2).
+Unit tests for the recommender contract (K1), antecedent matching (K2) and
+ranking/explanation generation (K3).
 
 K1 tests cover the contract surface: typed result shapes, validation of carts /
 rules / popularity, and the fixed explanation template. K2 tests cover
-antecedent matching and cart exclusion. Behaviour tests for ranking and
-fallback arrive with K3 and K4.
+antecedent matching and cart exclusion. K3 tests cover duplicate resolution,
+ranking, top-K truncation and explanation sentences. Fallback tests arrive
+with K4.
 """
+
+from __future__ import annotations
 
 import math
 import string
@@ -22,6 +26,7 @@ from src.recommender import (
     match_rules,
     normalize_cart,
     normalize_rule,
+    rank_candidates,
     recommend,
     validate_popularity,
     validate_rules,
@@ -49,7 +54,7 @@ def make_rule(
     confidence: float = 0.50,
     lift: float = 2.0,
 ) -> dict:
-    """Build a valid rule record for the K2 matching tests."""
+    """Build a valid rule record for the K2/K3 matching tests."""
     return {
         "rule_id": rule_id,
         "antecedent": list(antecedent),
@@ -58,6 +63,50 @@ def make_rule(
         "confidence": confidence,
         "lift": lift,
     }
+
+
+def make_candidate(
+    product: str = "BISCUITS",
+    rule_id: str | None = None,
+    antecedent: list[str] | None = None,
+    consequent: list[str] | None = None,
+    *,
+    support: float = 0.10,
+    confidence: float = 0.50,
+    lift: float = 2.0,
+) -> dict:
+    """Build a raw MatchCandidate record for the K3 ranking tests."""
+    return {
+        "product": product,
+        "rule_id": rule_id if rule_id is not None else f"R-{product}",
+        "antecedent": list(antecedent) if antecedent is not None else ["TEA"],
+        "consequent": list(consequent) if consequent is not None else [product],
+        "support": support,
+        "confidence": confidence,
+        "lift": lift,
+    }
+
+
+def make_tea_biscuits_baskets():
+    """Build the 10-basket Tea -> Biscuits fixture used by the P2 hand-off tests."""
+    import pandas as pd
+
+    rows = [
+        {"TEA": True, "BISCUITS": True},
+        {"TEA": True, "BISCUITS": True},
+        {"TEA": True, "BISCUITS": False},
+        {"TEA": True, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": True},
+        {"TEA": False, "BISCUITS": True},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+        {"TEA": False, "BISCUITS": False},
+    ]
+    return pd.DataFrame(
+        rows,
+        index=[f"INV{index:02d}" for index in range(1, len(rows) + 1)],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -425,29 +474,10 @@ def test_match_rules_validates_rules():
 
 
 def test_match_rules_accepts_p2_rule_records():
-    import pandas as pd
-
     from src.mining import mine_rules, rules_to_records
 
-    rows = [
-        {"TEA": True, "BISCUITS": True},
-        {"TEA": True, "BISCUITS": True},
-        {"TEA": True, "BISCUITS": False},
-        {"TEA": True, "BISCUITS": False},
-        {"TEA": False, "BISCUITS": True},
-        {"TEA": False, "BISCUITS": True},
-        {"TEA": False, "BISCUITS": False},
-        {"TEA": False, "BISCUITS": False},
-        {"TEA": False, "BISCUITS": False},
-        {"TEA": False, "BISCUITS": False},
-    ]
-    baskets = pd.DataFrame(
-        rows,
-        index=[f"INV{index:02d}" for index in range(1, len(rows) + 1)],
-    )
-
     rules = mine_rules(
-        baskets,
+        make_tea_biscuits_baskets(),
         min_support=0.20,
         min_confidence=0.50,
         min_lift=1.0,
@@ -459,26 +489,401 @@ def test_match_rules_accepts_p2_rule_records():
 
 
 # ---------------------------------------------------------------------------
+# K3: duplicate resolution, ranking, truncation and explanations
+# ---------------------------------------------------------------------------
+
+
+def test_recommend_returns_ranked_explained_fixture_suggestion():
+    result = recommend(["TEA"], [make_tea_rule()])
+
+    assert result == {
+        "suggestions": [
+            {
+                "product": "BISCUITS",
+                "rank": 1,
+                "rule_id": "R-TEA-BISCUIT",
+                "antecedent": ["TEA"],
+                "consequent": ["BISCUITS"],
+                "support": 0.10,
+                "confidence": 0.50,
+                "lift": 2.0,
+                "explanation": (
+                    "Because TEA are in your cart, we suggest BISCUITS. "
+                    "Support: 0.100, Confidence: 0.500, Lift: 2.00."
+                ),
+            }
+        ],
+        "fallback_used": False,
+        "explanation_template": EXPLANATION_TEMPLATE,
+    }
+
+
+def test_recommend_ranks_by_lift_then_confidence_then_support_then_product():
+    rules = [
+        make_rule("R-LOW", ["TEA"], ["LOW"], lift=2.0, confidence=0.9, support=0.2),
+        make_rule("R-HIGH", ["TEA"], ["HIGH"], lift=3.0, confidence=0.1, support=0.1),
+        make_rule("R-MID", ["TEA"], ["MID"], lift=3.0, confidence=0.5, support=0.1),
+        make_rule("R-AAA", ["TEA"], ["AAA"], lift=3.0, confidence=0.5, support=0.1),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "AAA",
+        "MID",
+        "HIGH",
+        "LOW",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [
+        1,
+        2,
+        3,
+        4,
+    ]
+
+
+def test_recommend_uses_confidence_as_second_ranking_key():
+    rules = [
+        make_rule("R-LOW", ["TEA"], ["LOW"], lift=2.0, confidence=0.4, support=0.2),
+        make_rule("R-HIGH", ["TEA"], ["HIGH"], lift=2.0, confidence=0.6, support=0.1),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "HIGH",
+        "LOW",
+    ]
+
+
+def test_recommend_uses_support_as_third_ranking_key():
+    rules = [
+        make_rule("R-LOW", ["TEA"], ["LOW"], lift=2.0, confidence=0.5, support=0.1),
+        make_rule("R-HIGH", ["TEA"], ["HIGH"], lift=2.0, confidence=0.5, support=0.3),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "HIGH",
+        "LOW",
+    ]
+
+
+def test_recommend_resolves_duplicate_product_to_best_rule_by_lift():
+    rules = [
+        make_rule(
+            "R-LOW",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=2.0,
+            confidence=0.9,
+            support=0.3,
+        ),
+        make_rule(
+            "R-HIGH",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=3.0,
+            confidence=0.1,
+            support=0.1,
+        ),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    assert len(result["suggestions"]) == 1
+    suggestion = result["suggestions"][0]
+    assert suggestion["rule_id"] == "R-HIGH"
+    assert suggestion["lift"] == 3.0
+
+
+def test_recommend_duplicate_resolution_uses_confidence_then_support():
+    confidence_rules = [
+        make_rule(
+            "R-SUPPORT",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=2.0,
+            confidence=0.5,
+            support=0.3,
+        ),
+        make_rule(
+            "R-CONFIDENCE",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=2.0,
+            confidence=0.7,
+            support=0.1,
+        ),
+    ]
+    support_rules = [
+        make_rule(
+            "R-LOW",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=2.0,
+            confidence=0.5,
+            support=0.1,
+        ),
+        make_rule(
+            "R-HIGH",
+            ["TEA"],
+            ["BISCUITS"],
+            lift=2.0,
+            confidence=0.5,
+            support=0.3,
+        ),
+    ]
+
+    assert recommend(["TEA"], confidence_rules)["suggestions"][0]["rule_id"] == (
+        "R-CONFIDENCE"
+    )
+    assert recommend(["TEA"], support_rules)["suggestions"][0]["rule_id"] == "R-HIGH"
+
+
+def test_recommend_resolves_duplicate_product_ties_by_rule_id():
+    rules = [
+        make_rule("R-B", ["TEA"], ["BISCUITS"]),
+        make_rule("R-A", ["TEA"], ["BISCUITS"]),
+    ]
+
+    result = recommend(["TEA"], rules)
+
+    assert len(result["suggestions"]) == 1
+    assert result["suggestions"][0]["rule_id"] == "R-A"
+
+
+def test_recommend_truncates_to_k_and_returns_ranks_1_to_n():
+    rules = [
+        make_rule("R-A", ["TEA"], ["A"], lift=3.0),
+        make_rule("R-B", ["TEA"], ["B"], lift=2.0),
+        make_rule("R-C", ["TEA"], ["C"], lift=1.0),
+    ]
+
+    result = recommend(["TEA"], rules, k=2)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "A",
+        "B",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [1, 2]
+
+
+def test_recommend_returns_all_candidates_when_k_is_larger():
+    rules = [
+        make_rule("R-A", ["TEA"], ["A"], lift=3.0),
+        make_rule("R-B", ["TEA"], ["B"], lift=2.0),
+        make_rule("R-C", ["TEA"], ["C"], lift=1.0),
+    ]
+
+    result = recommend(["TEA"], rules, k=10)
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "A",
+        "B",
+        "C",
+    ]
+    assert [suggestion["rank"] for suggestion in result["suggestions"]] == [1, 2, 3]
+
+
+def test_recommend_explains_two_item_antecedent():
+    rule = make_rule("R-TEA-MILK-BISCUIT", ["TEA", "MILK"], ["BISCUITS"])
+
+    result = recommend(["TEA", "MILK"], [rule])
+
+    assert result["suggestions"][0]["explanation"] == (
+        "Because TEA, MILK are in your cart, we suggest BISCUITS. "
+        "Support: 0.100, Confidence: 0.500, Lift: 2.00."
+    )
+
+
+def test_recommend_explains_two_item_consequent():
+    rule = make_rule("R-TEA-BISCUIT-CAKE", ["TEA"], ["BISCUITS", "CAKE"])
+
+    result = recommend(["TEA"], [rule])
+
+    expected = (
+        "Because TEA are in your cart, we suggest BISCUITS, CAKE. "
+        "Support: 0.100, Confidence: 0.500, Lift: 2.00."
+    )
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "BISCUITS",
+        "CAKE",
+    ]
+    assert all(
+        suggestion["explanation"] == expected
+        for suggestion in result["suggestions"]
+    )
+
+
+def test_recommend_explains_three_item_lists_with_and():
+    rule = make_rule("R-ABC-DEF", ["A", "B", "C"], ["D", "E", "F"])
+
+    result = recommend(["A", "B", "C"], [rule])
+
+    expected = (
+        "Because A, B and C are in your cart, we suggest D, E and F. "
+        "Support: 0.100, Confidence: 0.500, Lift: 2.00."
+    )
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "D",
+        "E",
+        "F",
+    ]
+    assert all(
+        suggestion["explanation"] == expected
+        for suggestion in result["suggestions"]
+    )
+
+
+def test_recommend_ignores_popularity_when_rules_match():
+    result = recommend(
+        ["TEA"],
+        [make_tea_rule()],
+        popularity={"MILK": 100.0},
+    )
+
+    assert result["fallback_used"] is False
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "BISCUITS"
+    ]
+
+
+def test_recommend_accepts_p2_mined_records_and_explains():
+    from src.mining import mine_rules, rules_to_records
+
+    rules = mine_rules(
+        make_tea_biscuits_baskets(),
+        min_support=0.20,
+        min_confidence=0.50,
+        min_lift=1.0,
+    )
+    result = recommend(["TEA"], rules_to_records(rules))
+
+    assert [suggestion["product"] for suggestion in result["suggestions"]] == [
+        "BISCUITS"
+    ]
+    assert result["suggestions"][0]["explanation"] == (
+        "Because TEA are in your cart, we suggest BISCUITS. "
+        "Support: 0.200, Confidence: 0.500, Lift: 1.25."
+    )
+
+
+# ---------------------------------------------------------------------------
+# rank_candidates() helper
+# ---------------------------------------------------------------------------
+
+
+def test_rank_candidates_empty_returns_empty():
+    assert rank_candidates([], 5) == []
+
+
+def test_rank_candidates_ranks_and_explains():
+    candidates = [
+        make_candidate("A", lift=1.0),
+        make_candidate("B", lift=2.0),
+    ]
+
+    suggestions = rank_candidates(candidates, 1)
+
+    assert [suggestion["product"] for suggestion in suggestions] == ["B"]
+    assert suggestions[0]["rank"] == 1
+    assert suggestions[0]["explanation"] == (
+        "Because TEA are in your cart, we suggest B. "
+        "Support: 0.100, Confidence: 0.500, Lift: 2.00."
+    )
+
+
+def test_rank_candidates_accepts_match_rules_output():
+    candidates = match_rules(["TEA"], [make_tea_rule()])
+
+    suggestions = rank_candidates(candidates)
+
+    assert [suggestion["product"] for suggestion in suggestions] == ["BISCUITS"]
+    assert suggestions[0]["rule_id"] == "R-TEA-BISCUIT"
+
+
+@pytest.mark.parametrize("bad_k", [0, -1, 1.5, True, "3"])
+def test_rank_candidates_rejects_bad_k(bad_k):
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        rank_candidates([], k=bad_k)
+
+
+def test_rank_candidates_rejects_single_mapping():
+    with pytest.raises(ValueError, match="iterable"):
+        rank_candidates(make_candidate(), 5)
+
+
+@pytest.mark.parametrize("bad_candidate", ["not a mapping", None, 7])
+def test_rank_candidates_rejects_non_mapping_candidate(bad_candidate):
+    with pytest.raises(ValueError, match=r"candidates\[0\] must be a mapping"):
+        rank_candidates([bad_candidate], 5)
+
+
+def test_rank_candidates_requires_product():
+    candidate = make_candidate()
+    del candidate["product"]
+
+    with pytest.raises(ValueError, match="product"):
+        rank_candidates([candidate], 5)
+
+
+def test_rank_candidates_requires_product_in_consequent():
+    candidate = make_candidate("BISCUITS", consequent=["CAKE"])
+
+    with pytest.raises(ValueError, match="consequent"):
+        rank_candidates([candidate], 5)
+
+
+def test_rank_candidates_validates_rule_metrics():
+    candidate = make_candidate(lift=-1)
+
+    with pytest.raises(ValueError, match="lift"):
+        rank_candidates([candidate], 5)
+
+
+def test_rank_candidates_does_not_mutate_candidates():
+    candidate = make_candidate()
+    original = {
+        key: list(value) if isinstance(value, list) else value
+        for key, value in candidate.items()
+    }
+
+    rank_candidates([candidate], 5)
+
+    assert candidate == original
+
+
+def test_rank_candidates_is_independent_of_input_order():
+    first = make_candidate("A", rule_id="R-A", lift=2.0)
+    second = make_candidate("B", rule_id="R-B", lift=2.0)
+
+    forward = rank_candidates([first, second], 5)
+    backward = rank_candidates([second, first], 5)
+
+    assert forward == backward
+
+
+# ---------------------------------------------------------------------------
 # recommend() interface
 # ---------------------------------------------------------------------------
 
 
-def test_recommend_is_deferred_to_k3_k4():
-    with pytest.raises(NotImplementedError, match="K3"):
-        recommend(["TEA"], [make_tea_rule()])
-
-
-def test_recommend_allows_empty_cart_and_empty_rules():
-    with pytest.raises(NotImplementedError):
+def test_recommend_defers_only_fallback_to_k4():
+    with pytest.raises(NotImplementedError, match="K4"):
         recommend([], [])
 
+    with pytest.raises(NotImplementedError, match="K4"):
+        recommend(["NO_MATCH"], [make_tea_rule()])
 
-def test_recommend_validates_cart_before_deferring():
+
+def test_recommend_validates_cart_before_ranking():
     with pytest.raises(ValueError, match="cart_items"):
         recommend("TEA", [make_tea_rule()])
 
 
-def test_recommend_validates_rules_before_deferring():
+def test_recommend_validates_rules_before_ranking():
     bad = make_tea_rule()
     del bad["lift"]
     with pytest.raises(ValueError, match="lift"):
@@ -494,6 +899,7 @@ def test_recommend_rejects_bad_k(bad_k):
 def test_recommend_rejects_bad_popularity():
     with pytest.raises(ValueError, match="popularity"):
         recommend(["TEA"], [make_tea_rule()], popularity={"TEA": -1})
+
 
 
 if __name__ == "__main__":

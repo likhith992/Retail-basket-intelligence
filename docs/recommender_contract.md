@@ -1,7 +1,7 @@
 # Recommender Contract (K1)
 
 **Owner:** Khushi K Kantaria (4JK24CS056)
-**Status:** K1 approved and merged (PR #6); K2 implemented on `feat/khushi` (PR #10 open, antecedent matching and cart exclusion) — K3–K4 pending
+**Status:** K1 merged (PR #6); K2 merged (PR #10); K3 implemented on `feat/khushi` (ranking and explanation text) — K4 pending
 **Version:** 1.0 (2026-12-05)
 **Code:** `src/recommender.py`
 **Requirement:** REC-01 (`.planning/REQUIREMENTS.md`)
@@ -155,10 +155,11 @@ Because TEA are in your cart, we suggest BISCUITS. Support: 0.100, Confidence: 0
 The algorithm below is the contract K2–K4 implement.
 
 **Implementation status:** K2 implements steps 1–3 in `match_rules()`, which
-returns raw `MatchCandidate` records. K3 implements steps 4–7 (duplicate
-resolution, ranking, truncation and explanations) and K4 implements step 8
-(popularity fallback). `recommend()` remains the stable entry point and still
-raises `NotImplementedError` until K3/K4 are complete.
+returns raw `MatchCandidate` records. K3 implements steps 4–7 in
+`rank_candidates()` and wires them into `recommend()` on the rule-match path
+(duplicate resolution, ranking, truncation and explanations). K4 implements
+step 8 (popularity fallback); `recommend()` raises `NotImplementedError` only
+when no rule produces a candidate.
 
 1. **Normalize the cart.** Validate items and remove duplicates in first-seen
    order. An empty cart is valid.
@@ -216,7 +217,7 @@ contract error first.
 
 ## 6. Examples
 
-### 6.1 Rule-match path (illustrative, K2–K4)
+### 6.1 Rule-match path (K3)
 
 ```python
 cart = ["TEA"]
@@ -274,8 +275,12 @@ fallback is popularity-based, not rule-based).
 - **K2 helper (Khushi):** `match_rules(cart, rules)` validates the same inputs
   and returns raw candidates (one per new consequent product per matching
   rule). It intentionally does not rank, explain, deduplicate across rules or
-  fall back; K3/K4 build those on top, and the UI/evaluation should call
-  `recommend()` once K3/K4 are complete.
+  fall back.
+- **K3 helper (Khushi):** `rank_candidates(candidates, k)` resolves duplicate
+  products (best rule by lift, confidence, support, rule_id), ranks by lift,
+  confidence, support and product, truncates to `k`, and builds each
+  explanation from the selected rule's real metrics. `recommend()` uses it on
+  the rule-match path; only the cold-start fallback remains K4.
 - **Recommend tab (S5):** call `recommend` with the multiselect cart, the
   active rule set and the train popularity series. Render `product` and
   `explanation`; show a "popular items" note when `fallback_used` is true.
@@ -312,9 +317,26 @@ fallback is popularity-based, not rule-based).
 - [x] Tests cover full-antecedent matching, cart exclusion, empty inputs and
       hand-off from P2 mined rule records.
 
+### 8.2 Acceptance criteria (K3)
+
+- [x] Duplicate products are resolved to one rule by
+      `(lift desc, confidence desc, support desc, rule_id asc)`.
+- [x] Candidates are ranked by `lift desc`, `confidence desc`, `support desc`
+      and `product asc`.
+- [x] Results are truncated to `k` and `rank` is assigned `1..n`.
+- [x] Each explanation is built from the selected rule's real
+      support/confidence/lift using `EXPLANATION_TEMPLATE`.
+- [x] Item lists follow §3.3 joining: one item as-is, two with `", "`, and
+      three or more with `", "` plus `" and "` before the final item.
+- [x] `rank_candidates()` validates `k` and candidate records, and does not
+      mutate its input.
+- [x] Tests cover the fixture result, every ranking key, duplicate resolution,
+      truncation, explanation formatting and P2 mined-rule hand-off.
+
 K1's test suite verifies the contract surface and validation. K2 implements
-contract steps 1–3 in `match_rules()`; ranking, explanations and the
-popularity fallback remain deferred to K3/K4.
+contract steps 1–3 in `match_rules()`. K3 implements steps 4–7 in
+`rank_candidates()` and `recommend()`; only the popularity fallback remains
+deferred to K4.
 
 ---
 
