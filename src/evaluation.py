@@ -20,7 +20,7 @@ References
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -378,6 +378,28 @@ def _validate_k(k: Any) -> int:
     if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
         raise ValueError("k must be a positive integer")
     return k
+
+
+def _baseline_suggestions(
+    cart: list[str],
+    popularity: Mapping[str, float],
+    k: int,
+) -> list[str]:
+    """
+    Top-``k`` most-popular products not already in the cart (K7 baseline).
+
+    Products are ordered by popularity descending, then product ascending for
+    deterministic ties. Cart items are excluded so the baseline never
+    suggests what the user already has.
+    """
+    cart_set = set(cart)
+    eligible = [
+        (product, score)
+        for product, score in popularity.items()
+        if product not in cart_set
+    ]
+    eligible.sort(key=lambda item: (-item[1], item[0]))
+    return [product for product, _score in eligible[:k]]
 
 
 def _popularity_from_train(train_df: pd.DataFrame) -> dict[str, float]:
