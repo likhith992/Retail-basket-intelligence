@@ -56,7 +56,7 @@
 ### S B Adhya (S1–S10)
 | Code | Status | Notes |
 |------|--------|-------|
-| S1 | ⬜ Pending | Depends on L1 |
+| S1 | ✅ Complete | Streamlit scaffold, uploader, column-mapping UI, sidebar thresholds — `src/app.py`, `streamlit_app.py`, `tests/test_app.py` (19 tests) |
 | S2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
 | S3 | ⬜ Pending | Depends on P2 |
 | S4 | ⬜ Pending | Depends on P6 |
