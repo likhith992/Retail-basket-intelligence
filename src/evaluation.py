@@ -6,7 +6,7 @@ test period (later), enforcing that no future data leaks into training.
 Mines association rules on the training period only.
 
 K5 delivers the chronological holdout. K6 adds hit-rate @ K computation;
-K7 adds the popularity baseline comparison.
+K7 adds the popularity baseline comparison via :func:`evaluate`.
 
 Owned by: Khushi K Kantaria (4JK24CS056) — Cart Recommender & Hit-Rate Evaluation
 
@@ -14,7 +14,7 @@ References
 ----------
 - Contract: ``.planning/contracts/evaluation_schema.md``
 - Requirement: EVAL-01 in ``.planning/REQUIREMENTS.md``
-- Consumers: K6 (hit-rate @ K), K7 (baseline comparison), S6 (Evaluation tab)
+- Consumers: K6 (hit-rate @ K), K7 (baseline comparison via `evaluate`), S6 (Evaluation tab)
 """
 
 from __future__ import annotations
