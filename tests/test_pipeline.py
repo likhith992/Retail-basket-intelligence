@@ -126,13 +126,13 @@ def raw_dirty_df() -> pd.DataFrame:
             "InvoiceNo": "INV-999",
             "StockCode": "F600",
             "Description": "Widget F",
-            "Quantity": -1,
+            "Quantity": 1,
             "InvoiceDate": "2024-01-06",
             "UnitPrice": 10.0,
             "CustomerID": "C6",
             "Country": "UK",
         }
-    )  # negative quantity
+    )  # duplicate row #1 - valid quantity
     rows.append(
         {
             "InvoiceNo": "INV-999",
@@ -144,8 +144,19 @@ def raw_dirty_df() -> pd.DataFrame:
             "CustomerID": "C6",
             "Country": "UK",
         }
-    )  # duplicate row
-
+    )  # duplicate row #2 - exact duplicate of row above
+    rows.append(
+        {
+            "InvoiceNo": "INV-999",
+            "StockCode": "G700",
+            "Description": "Widget G",
+            "Quantity": -1,
+            "InvoiceDate": "2024-01-07",
+            "UnitPrice": 15.0,
+            "CustomerID": "C7",
+            "Country": "UK",
+        }
+    )  # negative quantity - removed by cleaning
     return pd.DataFrame(rows)
 
 
@@ -577,6 +588,142 @@ def test_pipeline_rule_metrics_in_valid_ranges(tmp_csv_path: Path) -> None:
         assert row.lift >= 0.0
 
 
+# ---------------------------------------------------------------------------
+# L8: Data quality report — before/after row counts, removed row reasons,
+# StockCode conflict summary
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_data_quality_report_complete(tmp_csv_path: Path) -> None:
+    """Data quality report must contain all expected cleaning metrics."""
+    result = run_pipeline(tmp_csv_path)
+
+    report = result.cleaning_report
+
+    # All required keys present
+    required_keys = [
+        "before_rows",
+        "after_rows",
+        "total_removed",
+        "removed_missing_keys",
+        "removed_cancelled_invoices",
+        "removed_nonpositive_qty_price",
+        "removed_duplicates",
+    ]
+    for key in required_keys:
+        assert key in report, f"Missing cleaning report key: {key}"
+
+    # All values are non-negative integers
+    for key, value in report.items():
+        assert isinstance(value, int), f"{key} should be int, got {type(value)}"
+        assert value >= 0, f"{key} should be non-negative, got {value}"
+
+    # Consistency: total_removed = sum of all removal categories
+    removed_sum = (
+        report["removed_missing_keys"]
+        + report["removed_cancelled_invoices"]
+        + report["removed_nonpositive_qty_price"]
+        + report["removed_duplicates"]
+    )
+    assert report["total_removed"] == removed_sum
+
+    # Consistency: after_rows = before_rows - total_removed
+    assert report["after_rows"] == report["before_rows"] - report["total_removed"]
+
+
+def test_pipeline_cleaning_removes_expected_rows(tmp_csv_path: Path) -> None:
+    """Cleaning must remove cancelled invoices, missing keys, and invalid values."""
+    result = run_pipeline(tmp_csv_path)
+
+    # The synthetic data has:
+    # - 1 cancelled invoice (C-INV-003)
+    # - 1 missing key (InvoiceNo=None)
+    # - 1 non-positive quantity (-1)
+    # - 1 non-positive price (-1.50)
+    # - 1 duplicate row (INV-999 appears twice with same StockCode+Quantity)
+    assert result.cleaning_report["removed_cancelled_invoices"] >= 1
+    assert result.cleaning_report["removed_missing_keys"] >= 1
+    assert result.cleaning_report["removed_nonpositive_qty_price"] >= 1
+    assert result.cleaning_report["removed_duplicates"] >= 1
+
+
+def test_pipeline_data_quality_reduction_significant(tmp_csv_path: Path) -> None:
+    """Cleaning must remove a meaningful portion of dirty data."""
+    result = run_pipeline(tmp_csv_path)
+
+    assert result.cleaning_report["removed_missing_keys"] > 0
+    assert result.cleaning_report["removed_cancelled_invoices"] > 0
+    assert result.cleaning_report["removed_nonpositive_qty_price"] > 0
+    assert result.cleaning_report["removed_duplicates"] > 0
+
+
+def test_pipeline_stockcode_lookup_coverage(tmp_csv_path: Path) -> None:
+    """Lookup table must cover all StockCodes in cleaned data."""
+    result = run_pipeline(tmp_csv_path)
+
+    cleaned_stockcodes = set(result.cleaned["StockCode"].unique())
+    lookup_stockcodes = set(result.lookup["StockCode"].unique())
+
+    # Every StockCode in cleaned data must have a lookup entry
+    assert cleaned_stockcodes.issubset(lookup_stockcodes), (
+        f"Missing lookup for StockCodes: {cleaned_stockcodes - lookup_stockcodes}"
+    )
+
+
+def test_pipeline_conflict_logging(tmp_path: Path) -> None:
+    """StockCode conflicts must be logged when multiple descriptions exist."""
+    # Create data with a StockCode that has multiple descriptions
+    rows: list[dict[str, object]] = []
+    invoice_counter = 0
+
+    # Repeated baskets to pass frequency filter
+    for _ in range(6):
+        invoice_counter += 1
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "A100",
+                "Description": "Widget A",
+                "Quantity": 2,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 10.0,
+            }
+        )
+        rows.append(
+            {
+                "InvoiceNo": f"INV-{invoice_counter:03d}",
+                "StockCode": "B200",
+                "Description": "Widget B",
+                "Quantity": 1,
+                "InvoiceDate": "2024-01-01",
+                "UnitPrice": 5.0,
+            }
+        )
+
+    # StockCode A100 with two different descriptions (conflict)
+    invoice_counter += 1
+    rows.append(
+        {
+            "InvoiceNo": f"INV-{invoice_counter:03d}",
+            "StockCode": "A100",
+            "Description": "Widget A - Variant",
+            "Quantity": 1,
+            "InvoiceDate": "2024-01-03",
+            "UnitPrice": 11.0,
+        }
+    )
+
+    df = pd.DataFrame(rows)
+    path = tmp_path / "conflict_data.csv"
+    df.to_csv(path, index=False)
+
+    result = run_pipeline(path)
+
+    # A100 appears with two different descriptions -> conflict
+    assert "A100" in result.conflicts["StockCode"].values
+
+
 if __name__ == "__main__":
     import pytest as _pytest
+
     _pytest.main([__file__, "-v"])
