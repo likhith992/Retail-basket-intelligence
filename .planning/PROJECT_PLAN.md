@@ -17,7 +17,7 @@ Turn raw retail invoices into clear, trustworthy decisions about what to sell to
 - [x] **MINING-01**: Static Apriori mining with support/confidence/lift; optional FP-Growth comparison
 - [x] **MINING-02**: Time-aware rule comparison — stable, emerging, fading, seasonal labels across equal-length windows
 - [x] **REC-01**: Explainable cart recommender — antecedent matching, ranked suggestions, plain-language explanations
-- [ ] **EVAL-01**: Time-split hit-rate evaluation vs most-popular baseline
+- [x] **EVAL-01**: Time-split hit-rate evaluation vs most-popular baseline
 
 ### Deferred from active v1
 
