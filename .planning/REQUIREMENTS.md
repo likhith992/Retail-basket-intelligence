@@ -47,7 +47,7 @@ Six capabilities belong to the first delivery (6-week mini project).
 
 ### Recommendation
 
-- [ ] **REC-01**: Explainable cart recommender
+- [ ] **REC-01**: Explainable cart recommender (K1–K8 complete)
   - Acceptance Criteria:
     1. Finds rules whose full antecedent is in the user's cart
     2. Excludes products already in the cart from suggestions
@@ -58,7 +58,7 @@ Six capabilities belong to the first delivery (6-week mini project).
 
 ### Evaluation
 
-- [ ] **EVAL-01**: Time-split hit-rate evaluation (K5 split complete; K6 complete; K7 complete; K8 fixture tests pending)
+- [x] **EVAL-01**: Time-split hit-rate evaluation (K5 split complete; K6 complete; K7 complete; K8 fixture tests complete)
   - Acceptance Criteria:
     1. Trains on earlier transactions, holds out later period (chronological split)
     2. Hides one item from each eligible test basket
@@ -101,4 +101,4 @@ None — all six requirements are active for the 6-week delivery.
 ---
 
 *Requirements defined: 2026-11-XX*
-*Last updated: 2026-12-10 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending; REC-01 has K1–K5 implemented (K5 in PR #27); EVAL-01 has K5–K7 implemented (K7 in review).*
+*Last updated: 2026-12-10 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending; REC-01 has K1–K8 implemented; EVAL-01 has K5–K8 implemented (K8 in review).*
