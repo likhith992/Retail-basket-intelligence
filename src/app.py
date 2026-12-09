@@ -3,9 +3,10 @@ Streamlit Interface — App Scaffold (S1)
 =========================================
 Basic Streamlit layout, file uploader shell, column-mapping controls and
 sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
-cleaned data and the Rules tab (S3) mines/displays association rules; the
-remaining tabs are placeholders until S4 (Time Compare), S5 (Recommend)
-and S6 (Evaluation), wired together in S7.
+cleaned data, the Rules tab (S3) mines/displays association rules and the
+Time Compare tab (S4) labels rule lifecycles across time windows; the
+remaining tabs are placeholders until S5 (Recommend) and S6 (Evaluation),
+wired together in S7.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -45,6 +46,15 @@ from src.mining import (
     DEFAULT_MIN_SUPPORT,
     empty_rules_frame,
     mine_rules,
+)
+from src.time_compare import (
+    DEFAULT_MIN_BASKETS,
+    DEFAULT_N_WINDOWS,
+    DEFAULT_WINDOW_MIN_SUPPORT,
+    label_rule_lifecycles,
+    make_time_windows,
+    match_rules_across_windows,
+    mine_window_rules,
 )
 
 #: Bundled demonstration dataset (UCI Online Retail), if present locally.
@@ -379,6 +389,44 @@ def _mine_cached(
     )
 
 
+@st.cache_data(show_spinner=False)
+def _windows_cached(df: pd.DataFrame, n_windows: int, min_baskets: int) -> pd.DataFrame:
+    return make_time_windows(df, n_windows=n_windows, min_baskets=min_baskets)
+
+
+@st.cache_data(show_spinner=False)
+def _mine_windows_cached(
+    df: pd.DataFrame,
+    windows: pd.DataFrame,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+    min_product_frequency: int,
+) -> pd.DataFrame:
+    return mine_window_rules(
+        df,
+        windows,
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+        min_product_frequency=min_product_frequency,
+    )
+
+
+@st.cache_data(show_spinner=False)
+def _match_cached(
+    per_window_rules: pd.DataFrame, windows: pd.DataFrame
+) -> pd.DataFrame:
+    return match_rules_across_windows(per_window_rules, windows)
+
+
+@st.cache_data(show_spinner=False)
+def _label_cached(matched: pd.DataFrame, windows: pd.DataFrame) -> pd.DataFrame:
+    return label_rule_lifecycles(matched, windows)
+
+
 # ---------------------------------------------------------------------------
 # Rules-tab helpers (S3) — pure logic, no Streamlit rendering
 # ---------------------------------------------------------------------------
@@ -517,6 +565,136 @@ def mine_rules_for_ui(
         "runtime_s": round(time.perf_counter() - started, 3),
     }
     return rules, info
+
+
+# ---------------------------------------------------------------------------
+# Time Compare helpers (S4) — pure logic, no Streamlit rendering
+# ---------------------------------------------------------------------------
+
+#: Lifecycle labels in display order (P5 definitions).
+LIFECYCLE_ORDER: tuple[str, ...] = ("stable", "emerging", "fading", "seasonal")
+
+#: Columns of the display-ready labeled-rules table.
+DISPLAY_LABELED_COLUMNS: tuple[str, ...] = (
+    "Rule ID", "Antecedent", "Consequent", "Lifecycle", "Appearances",
+    "Windows present", "Mean support", "Mean confidence", "Mean lift", "Max lift",
+)
+
+
+def run_time_comparison(
+    cleaned_df: pd.DataFrame,
+    *,
+    n_windows: int,
+    min_baskets: int,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+    min_product_frequency: int = 5,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    """
+    Run the P3→P5 pipeline for the Time Compare tab.
+
+    Windows → per-window mining → cross-window matching → lifecycle
+    labelling, with StockCodes normalised via ``_stringify_stock_codes``.
+    Returns ``(windows, labeled_rules, info)`` where ``info`` carries the
+    parameters used, included/total window counts and runtime seconds.
+
+    Raises ``ValueError`` for unusable input (e.g. missing/unparseable
+    dates — P3 rejects the whole frame) for the caller to surface.
+    When no window meets ``min_baskets``, mining is necessarily empty and
+    the labelled frame is returned empty rather than raising.
+    """
+    work = _stringify_stock_codes(cleaned_df)
+    started = time.perf_counter()
+
+    windows = _windows_cached(work, int(n_windows), int(min_baskets))
+    included_count = int(windows["included"].sum())
+
+    per_window = _mine_windows_cached(
+        work, windows,
+        float(min_support), float(min_confidence), float(min_lift),
+        None if max_len is None else int(max_len),
+        int(min_product_frequency),
+    )
+    matched = _match_cached(per_window, windows)
+    if included_count == 0:
+        labeled = matched.copy()
+        labeled["lifecycle"] = pd.Series(dtype="object", index=labeled.index)
+    else:
+        labeled = _label_cached(matched, windows)
+
+    info = {
+        "n_windows": int(n_windows),
+        "min_baskets": int(min_baskets),
+        "min_support": float(min_support),
+        "min_confidence": float(min_confidence),
+        "min_lift": float(min_lift),
+        "max_len": None if max_len is None else int(max_len),
+        "min_product_frequency": int(min_product_frequency),
+        "included_windows": included_count,
+        "total_windows": int(len(windows)),
+        "per_window_rules": int(len(per_window)),
+        "runtime_s": round(time.perf_counter() - started, 3),
+    }
+    return windows, labeled, info
+
+
+def lifecycle_counts(labeled: pd.DataFrame) -> dict[str, int]:
+    """Rule counts per lifecycle label, zero-filled in display order."""
+    if labeled.empty or "lifecycle" not in labeled.columns:
+        return {label: 0 for label in LIFECYCLE_ORDER}
+    counts = labeled["lifecycle"].value_counts()
+    return {label: int(counts.get(label, 0)) for label in LIFECYCLE_ORDER}
+
+
+def lifecycle_chart(counts: dict[str, int]):
+    """Bar chart of labeled-rule counts per lifecycle."""
+    fig = px.bar(
+        x=list(LIFECYCLE_ORDER),
+        y=[counts.get(label, 0) for label in LIFECYCLE_ORDER],
+        labels={"x": "Lifecycle", "y": "Rules"},
+    )
+    fig.update_layout(xaxis_title="Lifecycle", yaxis_title="Rules")
+    return fig
+
+
+def format_labeled_rules_for_display(
+    labeled: pd.DataFrame,
+    labels: Optional[dict[str, str]] = None,
+    lifecycle: str = "All",
+) -> pd.DataFrame:
+    """
+    Display-ready labeled-rules table, optionally filtered by lifecycle.
+
+    ``lifecycle="All"`` keeps every rule; otherwise only rules with that
+    exact label are shown. Returns an empty frame with
+    ``DISPLAY_LABELED_COLUMNS`` for empty input.
+    """
+    labels = labels or {}
+    if labeled.empty or "lifecycle" not in labeled.columns:
+        return pd.DataFrame(columns=list(DISPLAY_LABELED_COLUMNS))
+
+    subset = labeled if lifecycle == "All" else labeled[labeled["lifecycle"] == lifecycle]
+    if subset.empty:
+        return pd.DataFrame(columns=list(DISPLAY_LABELED_COLUMNS))
+
+    return pd.DataFrame(
+        {
+            "Rule ID": subset["rule_id"].astype(str),
+            "Antecedent": [_format_itemset(a, labels) for a in subset["antecedent"]],
+            "Consequent": [_format_itemset(c, labels) for c in subset["consequent"]],
+            "Lifecycle": subset["lifecycle"].astype(str),
+            "Appearances": subset["appearances"].astype(int),
+            "Windows present": [
+                ", ".join(str(w) for w in present) for present in subset["windows_present"]
+            ],
+            "Mean support": subset["mean_support"].astype(float).round(4),
+            "Mean confidence": subset["mean_confidence"].astype(float).round(4),
+            "Mean lift": subset["mean_lift"].astype(float).round(4),
+            "Max lift": subset["max_lift"].astype(float).round(4),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -667,11 +845,10 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Explore tab (S2), Rules tab (S3) + remaining tab placeholders (S4–S6)
+# Explore tab (S2), Rules tab (S3), Time Compare tab (S4) + placeholders (S5–S6)
 # ---------------------------------------------------------------------------
 
 _TAB_PLACEHOLDERS = (
-    ("Time Compare", "Rule lifecycle labels: stable, emerging, fading, seasonal — coming in S4."),
     ("Recommend", "Cart recommendations with plain-language explanations — coming in S5."),
     ("Evaluation", "Hit-rate @ K vs most-popular baseline — coming in S6."),
 )
@@ -864,13 +1041,177 @@ def render_rules_tab() -> None:
     )
 
 
+def render_time_compare_tab() -> None:
+    """S4: per-window mining + lifecycle labels (stable/emerging/fading/seasonal)."""
+    st.header("Time Compare")
+
+    cleaned_df = st.session_state.get("cleaned_df")
+    if cleaned_df is None:
+        mapped_df = st.session_state.get("mapped_df")
+        if mapped_df is None:
+            st.info(
+                "Upload a file and apply the column mapping above — rules will "
+                "be mined per time window and labelled stable, emerging, "
+                "fading or seasonal here."
+            )
+            return
+        cleaned_df, report = _clean_cached(mapped_df)
+        st.session_state["cleaned_df"] = cleaned_df
+        st.session_state["cleaning_report"] = report
+
+    if cleaned_df.empty:
+        st.warning("No valid rows after cleaning — check the column mapping above.")
+        return
+
+    thresholds = st.session_state.get(
+        "thresholds",
+        {
+            "min_support": float(DEFAULT_MIN_SUPPORT),
+            "min_confidence": float(DEFAULT_MIN_CONFIDENCE),
+            "min_lift": float(DEFAULT_MIN_LIFT),
+            "max_len": int(DEFAULT_MAX_LEN),
+        },
+    )
+
+    col_windows, col_baskets, col_support, col_freq = st.columns(4)
+    with col_windows:
+        n_windows = st.number_input(
+            "Windows", min_value=2, max_value=36, step=1,
+            value=int(DEFAULT_N_WINDOWS), key="tc_n_windows",
+            help="Equal-length time windows across the data's date range.",
+        )
+    with col_baskets:
+        min_baskets = st.number_input(
+            "Min baskets per window", min_value=1, step=1,
+            value=int(DEFAULT_MIN_BASKETS), key="tc_min_baskets",
+            help="Windows with fewer unique invoices are flagged undersized "
+                 "and excluded from mining/labelling.",
+        )
+    with col_support:
+        window_min_support = st.slider(
+            "Window min support", min_value=0.005, max_value=0.5, step=0.005,
+            value=float(DEFAULT_WINDOW_MIN_SUPPORT), format="%.3f",
+            key="tc_min_support",
+            help="Support within each window. Defaults to the window-mining "
+                 "default (0.025), not the sidebar static support: windows "
+                 "have far fewer baskets, so 0.02 yields ~160k rule rows "
+                 "on UCI instead of ~2k.",
+        )
+    with col_freq:
+        min_product_frequency = st.number_input(
+            "Min product frequency (baskets/window)", min_value=1, step=1, value=5,
+            key="tc_min_product_frequency",
+            help="Per-window rare-product filter for the basket matrices.",
+        )
+
+    if st.button("Run time comparison", key="tc_run_button"):
+        try:
+            windows, labeled, info = run_time_comparison(
+                cleaned_df,
+                n_windows=int(n_windows),
+                min_baskets=int(min_baskets),
+                min_support=float(window_min_support),
+                min_confidence=thresholds["min_confidence"],
+                min_lift=thresholds["min_lift"],
+                max_len=thresholds["max_len"],
+                min_product_frequency=int(min_product_frequency),
+            )
+        except ValueError as exc:
+            st.session_state.pop("tc_windows", None)
+            st.session_state.pop("tc_labeled_rules", None)
+            st.session_state.pop("tc_info", None)
+            st.error(f"Time comparison could not run: {exc}")
+            return
+        st.session_state["tc_windows"] = windows
+        st.session_state["tc_labeled_rules"] = labeled
+        st.session_state["tc_info"] = info
+
+    windows = st.session_state.get("tc_windows")
+    labeled = st.session_state.get("tc_labeled_rules")
+    info = st.session_state.get("tc_info")
+    if windows is None or labeled is None or info is None:
+        st.info(
+            "No time comparison yet — set the window controls above and click "
+            "**Run time comparison** (confidence/lift/max_len come from the "
+            "sidebar thresholds)."
+        )
+        return
+
+    current_params = {
+        "n_windows": int(n_windows),
+        "min_baskets": int(min_baskets),
+        "min_support": float(window_min_support),
+        "min_confidence": float(thresholds["min_confidence"]),
+        "min_lift": float(thresholds["min_lift"]),
+        "max_len": thresholds["max_len"],
+        "min_product_frequency": int(min_product_frequency),
+    }
+    if any(info.get(key) != value for key, value in current_params.items()):
+        st.warning(
+            "Window controls/thresholds changed since the last run — click "
+            "**Run time comparison** again to refresh."
+        )
+
+    st.caption(
+        f"{info['included_windows']} of {info['total_windows']} windows included; "
+        f"{info['per_window_rules']:,} rule-window rows mined at window support ≥ "
+        f"{info['min_support']:.3f}, confidence ≥ {info['min_confidence']:.2f}, "
+        f"lift ≥ {info['min_lift']:.1f}, max_len = {info['max_len']}, product "
+        f"frequency ≥ {info['min_product_frequency']} in {info['runtime_s']:.2f} s."
+    )
+
+    st.subheader("Time windows")
+    excluded = int((~windows["included"].astype(bool)).sum())
+    if excluded:
+        st.warning(
+            f"{excluded} window(s) are undersized (below {info['min_baskets']} "
+            "baskets) and were excluded from mining and labelling."
+        )
+    st.dataframe(
+        windows.rename(
+            columns={
+                "window": "Window",
+                "start": "Start",
+                "end": "End (exclusive)",
+                "basket_count": "Baskets",
+                "included": "Included",
+                "reason": "Reason",
+            }
+        )
+    )
+
+    counts = lifecycle_counts(labeled)
+    st.subheader("Rule lifecycles")
+    metric_cols = st.columns(4)
+    for column, label in zip(metric_cols, LIFECYCLE_ORDER):
+        column.metric(label.capitalize(), f"{counts[label]:,}")
+    if labeled.empty:
+        st.warning(
+            "No rules were mined in any included window — try lowering the "
+            "window min support or the product frequency."
+        )
+        return
+    st.plotly_chart(lifecycle_chart(counts))
+
+    lifecycle_filter = st.selectbox(
+        "Lifecycle filter",
+        ["All", *LIFECYCLE_ORDER],
+        key="tc_lifecycle_filter",
+    )
+    display = format_labeled_rules_for_display(labeled, build_label_map(cleaned_df), lifecycle_filter)
+    st.caption(f"Showing {len(display):,} of {len(labeled):,} labeled rules.")
+    st.dataframe(display)
+
+
 def render_tabs() -> None:
-    tabs = st.tabs(["Explore", "Rules", *[name for name, _ in _TAB_PLACEHOLDERS]])
+    tabs = st.tabs(["Explore", "Rules", "Time Compare", *[name for name, _ in _TAB_PLACEHOLDERS]])
     with tabs[0]:
         render_explore_tab()
     with tabs[1]:
         render_rules_tab()
-    for tab, (name, message) in zip(tabs[2:], _TAB_PLACEHOLDERS):
+    with tabs[2]:
+        render_time_compare_tab()
+    for tab, (name, message) in zip(tabs[3:], _TAB_PLACEHOLDERS):
         with tab:
             st.header(name)
             st.info(message)
@@ -900,6 +1241,9 @@ def main() -> None:
         st.session_state.pop("cleaning_report", None)
         st.session_state.pop("rules_df", None)
         st.session_state.pop("rules_info", None)
+        st.session_state.pop("tc_windows", None)
+        st.session_state.pop("tc_labeled_rules", None)
+        st.session_state.pop("tc_info", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "
