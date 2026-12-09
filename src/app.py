@@ -60,6 +60,9 @@ from src.time_compare import (
     make_time_windows,
     match_rules_across_windows,
     mine_window_rules,
+    DEFAULT_PRECOMPUTED_PATH,
+    PrecomputedRuleStore,
+    load_precomputed_store,
 )
 
 #: Bundled demonstration dataset (UCI Online Retail), if present locally.
@@ -368,6 +371,31 @@ def _load_bundled_cached(path: str) -> pd.DataFrame:
 def _clean_cached(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Clean mapped data (cached — cleaning reruns on every interaction otherwise)."""
     return clean_data(df)
+
+
+@st.cache_data(show_spinner=False)
+def _load_precomputed_cached(path: str) -> PrecomputedRuleStore:
+    """Read and validate the P7 JSON store once per process."""
+    return load_precomputed_store(path)
+
+
+def precomputed_rules_available(
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> bool:
+    """Return whether the P7 precomputed store exists."""
+    return Path(path).is_file()
+
+
+def load_precomputed_rules_for_ui(
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> PrecomputedRuleStore:
+    """
+    Load the P7 store for the Time Compare tab (S4).
+
+    This never mines: the JSON store already contains the windows,
+    per-window rules and matched/labelled rules.
+    """
+    return _load_precomputed_cached(str(path))
 
 
 @st.cache_data(show_spinner=False)

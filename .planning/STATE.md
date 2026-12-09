@@ -10,7 +10,7 @@
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
-| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
+| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20); P7 — Precomputed JSON store + cached app loader (in PR #31) |
 | Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K8 merged (contract, matching, ranking/explanations, fallback, time-split holdout, hit-rate @ K, baseline comparison PR #32, fixture tests PR #34); S5 merged via PR #25; S6 Evaluation tab (UI PR pending) |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
@@ -38,7 +38,7 @@
 | P4 | ✅ Complete | Per-window Apriori + cross-window matching in `src/time_compare.py` + 12 tests — merged to main (PR #16); default window `min_support=0.025` |
 | P5 | ✅ Complete | Lifecycle labels (stable/emerging/fading/seasonal) in `src/time_compare.py` + 8 tests — merged to main (PR #18) |
 | P6 | ✅ Complete | Optional FP-Growth in `mine_rules(..., algorithm="fpgrowth")`, `mine_rules_fpgrowth()` and `mine_window_rules(..., algorithm="fpgrowth")` + 11 tests + `docs/fp_growth_comparison.md` — merged via PR #19 |
-| P7 | ⬜ Ready | Depends on P6 (merged, PR #19) |
+| P7 | 🟡 Complete — in PR #31 | `data/precomputed_rules.json` + `build_precomputed_store()` / `load_precomputed_store()` + app cached loader + `docs/precomputed_store.md`; 9 P7 tests; 2,046 rule-window rows / 1,286 unique rules; added via PR #31 |
 | P8 | ⬜ Pending | |
 
 ### Khushi (K1–K8)

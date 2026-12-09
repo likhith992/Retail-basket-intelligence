@@ -14,6 +14,10 @@ presence across the included windows.
 P6 adds an optional ``algorithm="fpgrowth"`` switch to per-window mining for
 the Apriori/FP-Growth comparison.
 
+P7 serialises the windows, per-window rules and matched/labelled rules into a
+JSON store so the app can load a verified result instead of mining on every
+rerun.
+
 The window and rule tables produced here feed P7 (precomputed store) and the
 Time Compare tab (S4).
 
@@ -28,7 +32,11 @@ References
 
 from __future__ import annotations
 
+import json
 import math
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, TypedDict
 
 import pandas as pd
@@ -69,6 +77,28 @@ LIFECYCLE_LABELS: tuple[str, ...] = (
     "emerging",
     "fading",
     "seasonal",
+)
+
+#: Version of the JSON precomputed-rule store schema.
+PRECOMPUTED_SCHEMA_VERSION: int = 1
+
+#: Default store location. Resolved from the repository root so the loader
+#: works regardless of the process working directory.
+DEFAULT_PRECOMPUTED_PATH: Path = (
+    Path(__file__).resolve().parent.parent / "data" / "precomputed_rules.json"
+)
+
+#: Top-level keys required in a precomputed store.
+PRECOMPUTED_STORE_KEYS: tuple[str, ...] = (
+    "schema_version",
+    "generated_at",
+    "source",
+    "algorithm",
+    "parameters",
+    "counts",
+    "windows",
+    "rules_by_window",
+    "matched_rules",
 )
 
 #: Columns of the window table returned by :func:`make_time_windows`.
@@ -117,6 +147,16 @@ class TimeWindow(TypedDict):
     basket_count: int
     included: bool
     reason: str
+
+
+@dataclass(frozen=True)
+class PrecomputedRuleStore:
+    """Loaded P7 cache: metadata plus validated tables from one JSON file."""
+
+    metadata: dict[str, Any]
+    windows: pd.DataFrame
+    per_window_rules: pd.DataFrame
+    matched_rules: pd.DataFrame
 
 
 def _require_columns(df: pd.DataFrame, columns: list[str], label: str) -> None:
@@ -890,20 +930,577 @@ def label_rule_lifecycles(
     return result
 
 
+def _utc_now_iso() -> str:
+    """Return the current UTC time as a compact ISO-8601 string."""
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def _to_json_value(value: Any, field: str) -> Any:
+    """Convert one pandas/numpy scalar to a strict JSON-compatible value."""
+    if value is pd.NA or value is pd.NaT:
+        raise ValueError(f"{field} must not be missing")
+    if isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{field} must be finite")
+        return value
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return [
+            _to_json_value(item, f"{field}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    if hasattr(value, "item"):
+        return _to_json_value(value.item(), field)
+    if value is None:
+        return None
+    raise ValueError(f"{field} is not JSON-serializable")
+
+
+def _json_records(records: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    """Convert DataFrame records into strict JSON records, preserving order."""
+    return [
+        {
+            str(key): _to_json_value(value, f"{field}[{index}].{key}")
+            for key, value in record.items()
+        }
+        for index, record in enumerate(records)
+    ]
+
+
+def _window_records(windows: pd.DataFrame) -> list[dict[str, Any]]:
+    """Serialize the P3 window table without losing timestamps or null reasons."""
+    _require_columns(windows, list(WINDOW_COLUMNS), "windows")
+    records = windows.loc[:, list(WINDOW_COLUMNS)].to_dict("records")
+    return _json_records(records, "windows")
+
+
+def build_precomputed_store(
+    df: pd.DataFrame,
+    windows: pd.DataFrame,
+    *,
+    min_support: float = DEFAULT_WINDOW_MIN_SUPPORT,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
+    min_lift: float = DEFAULT_MIN_LIFT,
+    max_len: int | None = DEFAULT_MAX_LEN,
+    min_product_frequency: int = 5,
+    algorithm: str = "apriori",
+    stable_ratio: float = DEFAULT_STABLE_RATIO,
+    date_column: str = "InvoiceDate",
+    source: str = "unknown",
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    """
+    Mine the windows once and build a JSON-ready P7 store.
+
+    The store contains the window table, the long per-window rule table and
+    the matched/labelled rule table. Loading it later does not mine anything.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Cleaned transactions with ``InvoiceNo``, ``StockCode`` and
+        ``date_column``.
+    windows : pandas.DataFrame
+        Window table from :func:`make_time_windows`.
+    min_support, min_confidence, min_lift, max_len : optional
+        Mining thresholds, passed unchanged to :func:`mine_window_rules`.
+    min_product_frequency : int, optional
+        Per-window rare-product filter, by default 5.
+    algorithm : {"apriori", "fpgrowth"}, optional
+        Frequent-itemset miner, by default ``"apriori"``.
+    stable_ratio : float, optional
+        Lifecycle stability threshold, by default
+        :data:`DEFAULT_STABLE_RATIO`.
+    date_column : str, optional
+        Timestamp column, by default ``"InvoiceDate"``.
+    source : str, optional
+        Human-readable source label, by default ``"unknown"``.
+    generated_at : str or None, optional
+        ISO timestamp for provenance. Defaults to the current UTC time.
+
+    Returns
+    -------
+    dict[str, Any]
+        Strict JSON-compatible store with schema version, metadata, windows,
+        ``rules_by_window`` and ``matched_rules``.
+
+    Raises
+    ------
+    ValueError
+        If an input or metadata value is invalid, or a value cannot be
+        serialized without loss.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("df must be a pandas DataFrame")
+    if not isinstance(windows, pd.DataFrame):
+        raise ValueError("windows must be a pandas DataFrame")
+    if not isinstance(source, str) or source == "":
+        raise ValueError("source must be a non-empty string")
+    if generated_at is None:
+        generated_at = _utc_now_iso()
+    if not isinstance(generated_at, str) or generated_at == "":
+        raise ValueError("generated_at must be a non-empty string or None")
+
+    rules = mine_window_rules(
+        df,
+        windows,
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+        min_product_frequency=min_product_frequency,
+        algorithm=algorithm,
+        date_column=date_column,
+    )
+    matched = match_rules_across_windows(rules, windows)
+    labeled = label_rule_lifecycles(
+        matched,
+        windows,
+        stable_ratio=stable_ratio,
+    )
+
+    lifecycle_counts = {
+        label: int((labeled["lifecycle"] == label).sum())
+        for label in LIFECYCLE_LABELS
+    }
+    included_windows = int(windows["included"].astype(bool).sum())
+
+    counts = {
+        "windows": int(len(windows)),
+        "included_windows": included_windows,
+        "excluded_windows": int(len(windows) - included_windows),
+        "rule_window_rows": int(len(rules)),
+        "unique_rules": int(labeled["rule_id"].nunique()),
+        "lifecycle": lifecycle_counts,
+    }
+    parameters = {
+        "min_support": float(min_support),
+        "min_confidence": float(min_confidence),
+        "min_lift": float(min_lift),
+        "max_len": None if max_len is None else int(max_len),
+        "min_product_frequency": int(min_product_frequency),
+        "algorithm": algorithm,
+        "stable_ratio": float(stable_ratio),
+        "date_column": date_column,
+    }
+
+    return {
+        "schema_version": PRECOMPUTED_SCHEMA_VERSION,
+        "generated_at": generated_at,
+        "source": source,
+        "algorithm": algorithm,
+        "parameters": parameters,
+        "counts": counts,
+        "windows": _window_records(windows),
+        "rules_by_window": _json_records(
+            rules.to_dict("records"), "rules_by_window"
+        ),
+        "matched_rules": _json_records(
+            labeled.to_dict("records"), "matched_rules"
+        ),
+    }
+
+
+def save_precomputed_store(
+    store: dict[str, Any],
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> Path:
+    """
+    Write a precomputed store as compact UTF-8 JSON.
+
+    The write is atomic: a temporary file is replaced only after the complete
+    payload has been serialized. Parent directories are created if needed.
+
+    Parameters
+    ----------
+    store : dict[str, Any]
+        JSON-ready store from :func:`build_precomputed_store`.
+    path : str or pathlib.Path, optional
+        Destination, by default :data:`DEFAULT_PRECOMPUTED_PATH`.
+
+    Returns
+    -------
+    pathlib.Path
+        The written file path.
+
+    Raises
+    ------
+    ValueError
+        If ``store`` is not a mapping or contains non-finite values.
+    OSError
+        If the file cannot be written.
+    """
+    if not isinstance(store, dict):
+        raise ValueError("store must be a mapping")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    payload = json.dumps(
+        store,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_text(payload + "\n", encoding="utf-8")
+    temporary.replace(target)
+    return target
+
+
+def _records_frame(
+    records: Any,
+    columns: tuple[str, ...],
+    label: str,
+) -> pd.DataFrame:
+    """Build a DataFrame from store records after checking required keys."""
+    if not isinstance(records, list):
+        raise ValueError(f"{label} must be a JSON list")
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(f"{label}[{index}] must be a JSON object")
+        missing = [column for column in columns if column not in record]
+        if missing:
+            raise ValueError(
+                f"{label}[{index}] is missing required key(s): "
+                f"{', '.join(missing)}"
+            )
+    return pd.DataFrame.from_records(records, columns=list(columns))
+
+
+def _windows_from_store(payload: dict[str, Any]) -> pd.DataFrame:
+    """Validate and rebuild the P3 window table from a store payload."""
+    frame = _records_frame(
+        payload["windows"],
+        WINDOW_COLUMNS,
+        "windows",
+    )
+    if frame.empty:
+        frame = pd.DataFrame(
+            {
+                "window": pd.Series(dtype="str"),
+                "start": pd.Series(dtype="datetime64[ns]"),
+                "end": pd.Series(dtype="datetime64[ns]"),
+                "basket_count": pd.Series(dtype="int64"),
+                "included": pd.Series(dtype="bool"),
+                "reason": pd.Series(dtype="str"),
+            }
+        )
+    else:
+        labels = frame["window"].tolist()
+        if any(
+            not isinstance(label, str) or label == "" for label in labels
+        ):
+            raise ValueError("precomputed windows.window must be non-empty strings")
+        if len(labels) != len(set(labels)):
+            raise ValueError("precomputed windows.window must be unique")
+        if not frame["included"].map(lambda value: isinstance(value, bool)).all():
+            raise ValueError("precomputed windows.included must be boolean")
+        frame["start"] = frame["start"].map(pd.Timestamp).astype(
+            "datetime64[ns]"
+        )
+        frame["end"] = frame["end"].map(pd.Timestamp).astype("datetime64[ns]")
+        frame["basket_count"] = pd.to_numeric(
+            frame["basket_count"], errors="raise"
+        ).astype("int64")
+        frame["included"] = frame["included"].astype(bool)
+        frame["window"] = frame["window"].astype("str")
+        frame["reason"] = frame["reason"].astype("str")
+
+    return frame.loc[:, list(WINDOW_COLUMNS)]
+
+
+def _rules_from_store(payload: dict[str, Any]) -> pd.DataFrame:
+    """Validate and rebuild the long per-window rule table."""
+    frame = _records_frame(
+        payload["rules_by_window"],
+        WINDOW_RULE_COLUMNS,
+        "rules_by_window",
+    )
+    if frame.empty:
+        frame = pd.DataFrame(
+            {
+                "window": pd.Series(dtype="str"),
+                "rule_id": pd.Series(dtype="str"),
+                "antecedent": pd.Series(dtype="object"),
+                "consequent": pd.Series(dtype="object"),
+                "support": pd.Series(dtype="float64"),
+                "confidence": pd.Series(dtype="float64"),
+                "lift": pd.Series(dtype="float64"),
+            }
+        )
+    else:
+        if not frame["window"].map(
+            lambda value: isinstance(value, str) and value != ""
+        ).all():
+            raise ValueError(
+                "precomputed rules_by_window.window must be non-empty strings"
+            )
+        if not frame["rule_id"].map(
+            lambda value: isinstance(value, str) and value != ""
+        ).all():
+            raise ValueError(
+                "precomputed rules_by_window.rule_id must be non-empty strings"
+            )
+        for side_column in ("antecedent", "consequent"):
+            for index, side in enumerate(frame[side_column]):
+                if (
+                    not isinstance(side, list)
+                    or not side
+                    or not all(
+                        isinstance(item, str) and item != "" for item in side
+                    )
+                ):
+                    raise ValueError(
+                        f"precomputed rules_by_window.{side_column}[{index}] "
+                        "must be a non-empty list of strings"
+                    )
+        for metric in ("support", "confidence", "lift"):
+            frame[metric] = pd.to_numeric(
+                frame[metric], errors="raise"
+            ).astype("float64")
+        for column in ("window", "rule_id"):
+            frame[column] = frame[column].astype("str")
+        for column in ("antecedent", "consequent"):
+            frame[column] = frame[column].astype("object")
+
+    return frame.loc[:, list(WINDOW_RULE_COLUMNS)]
+
+
+def _matched_from_store(
+    payload: dict[str, Any],
+    windows: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate and rebuild the matched/labelled rule table."""
+    labels = windows["window"].tolist()
+    columns = [
+        *MATCH_SUMMARY_COLUMNS[:3],
+        *labels,
+        *MATCH_SUMMARY_COLUMNS[3:],
+        "lifecycle",
+    ]
+    frame = _records_frame(
+        payload["matched_rules"],
+        tuple(columns),
+        "matched_rules",
+    )
+    if frame.empty:
+        data: dict[str, pd.Series] = {}
+        for column in columns:
+            if column in labels:
+                data[column] = pd.Series(dtype="bool")
+            elif column == "appearances":
+                data[column] = pd.Series(dtype="int64")
+            elif column in (
+                "mean_support",
+                "mean_confidence",
+                "mean_lift",
+                "max_lift",
+            ):
+                data[column] = pd.Series(dtype="float64")
+            elif column in ("rule_id", "first_window", "last_window", "lifecycle"):
+                data[column] = pd.Series(dtype="str")
+            else:
+                data[column] = pd.Series(dtype="object")
+        return pd.DataFrame(data, columns=columns)
+    else:
+        for label in labels:
+            if not frame[label].map(
+                lambda value: isinstance(value, bool)
+            ).all():
+                raise ValueError(
+                    f"precomputed matched_rules.{label} must be boolean"
+                )
+            frame[label] = frame[label].astype(bool)
+
+        frame["appearances"] = pd.to_numeric(
+            frame["appearances"], errors="raise"
+        ).astype("int64")
+        for metric in (
+            "mean_support",
+            "mean_confidence",
+            "mean_lift",
+            "max_lift",
+        ):
+            frame[metric] = pd.to_numeric(
+                frame[metric], errors="raise"
+            ).astype("float64")
+
+        if not frame["lifecycle"].isin(LIFECYCLE_LABELS).all():
+            raise ValueError(
+                "precomputed matched_rules.lifecycle contains an unknown label"
+            )
+        for column in ("rule_id", "first_window", "last_window", "lifecycle"):
+            frame[column] = frame[column].astype("str")
+        for column in ("antecedent", "consequent", "windows_present"):
+            frame[column] = frame[column].astype("object")
+
+        return frame.loc[:, columns]
+
+
+def _validate_store_payload(payload: Any) -> dict[str, Any]:
+    """Check the store envelope before attempting frame reconstruction."""
+    if not isinstance(payload, dict):
+        raise ValueError("precomputed store must be a JSON object")
+
+    missing = [key for key in PRECOMPUTED_STORE_KEYS if key not in payload]
+    if missing:
+        raise ValueError(
+            "precomputed store is missing required key(s): "
+            f"{', '.join(missing)}"
+        )
+
+    version = payload["schema_version"]
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != PRECOMPUTED_SCHEMA_VERSION
+    ):
+        raise ValueError(
+            "unsupported precomputed store schema_version: "
+            f"{version!r} (expected {PRECOMPUTED_SCHEMA_VERSION})"
+        )
+    for key in ("parameters", "counts"):
+        if not isinstance(payload[key], dict):
+            raise ValueError(f"precomputed store.{key} must be a JSON object")
+    for key in ("windows", "rules_by_window", "matched_rules"):
+        if not isinstance(payload[key], list):
+            raise ValueError(f"precomputed store.{key} must be a JSON list")
+
+    return payload
+
+
+def load_precomputed_store(
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> PrecomputedRuleStore:
+    """
+    Load and validate the P7 cache without running any mining.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path, optional
+        JSON store path, by default :data:`DEFAULT_PRECOMPUTED_PATH`.
+
+    Returns
+    -------
+    PrecomputedRuleStore
+        Metadata, windows, per-window rules and matched/labelled rules.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the store file does not exist.
+    ValueError
+        If the file is not valid JSON, has an unsupported schema version, or
+        contains invalid records.
+    """
+    target = Path(path)
+    try:
+        text = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise FileNotFoundError(
+            f"precomputed rule store not found: {target}"
+        ) from None
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"precomputed rule store is not valid JSON: {target}"
+        ) from exc
+
+    payload = _validate_store_payload(payload)
+    windows = _windows_from_store(payload)
+    per_window_rules = _rules_from_store(payload)
+    matched_rules = _matched_from_store(payload, windows)
+
+    metadata = {
+        key: payload[key]
+        for key in PRECOMPUTED_STORE_KEYS
+        if key not in ("windows", "rules_by_window", "matched_rules")
+    }
+    return PrecomputedRuleStore(
+        metadata=metadata,
+        windows=windows,
+        per_window_rules=per_window_rules,
+        matched_rules=matched_rules,
+    )
+
+
+def load_precomputed_rules(
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> pd.DataFrame:
+    """Return the matched/labelled rule table from the P7 store."""
+    return load_precomputed_store(path).matched_rules
+
+
+def precomputed_store_available(
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+) -> bool:
+    """Return whether a precomputed store file exists at ``path``."""
+    return Path(path).is_file()
+
+
+def precompute_rules(
+    df: pd.DataFrame,
+    windows: pd.DataFrame,
+    path: str | Path = DEFAULT_PRECOMPUTED_PATH,
+    **kwargs: Any,
+) -> PrecomputedRuleStore:
+    """
+    Build, save and reload a P7 store in one call.
+
+    Parameters
+    ----------
+    df, windows : pandas.DataFrame
+        Inputs to :func:`build_precomputed_store`.
+    path : str or pathlib.Path, optional
+        Destination, by default :data:`DEFAULT_PRECOMPUTED_PATH`.
+    **kwargs
+        Mining and metadata options passed to
+        :func:`build_precomputed_store`.
+
+    Returns
+    -------
+    PrecomputedRuleStore
+        The validated store loaded back from disk.
+    """
+    store = build_precomputed_store(df, windows, **kwargs)
+    save_precomputed_store(store, path)
+    return load_precomputed_store(path)
+
+
 __all__ = [
     "DEFAULT_MIN_BASKETS",
     "DEFAULT_N_WINDOWS",
+    "DEFAULT_PRECOMPUTED_PATH",
     "DEFAULT_STABLE_RATIO",
     "DEFAULT_WINDOW_MIN_SUPPORT",
     "LIFECYCLE_LABELS",
     "MATCH_SUMMARY_COLUMNS",
+    "PRECOMPUTED_SCHEMA_VERSION",
+    "PRECOMPUTED_STORE_KEYS",
+    "PrecomputedRuleStore",
+    "TimeWindow",
     "WINDOW_COLUMNS",
     "WINDOW_RULE_COLUMNS",
-    "TimeWindow",
     "assign_windows",
+    "build_precomputed_store",
     "label_rule_lifecycles",
+    "load_precomputed_rules",
+    "load_precomputed_store",
     "make_time_windows",
     "match_rules_across_windows",
     "mine_window_rules",
+    "precompute_rules",
+    "precomputed_store_available",
+    "save_precomputed_store",
     "split_windows",
 ]
