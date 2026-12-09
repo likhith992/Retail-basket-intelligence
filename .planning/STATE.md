@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L6, P1–P2, K1–K2 complete; P3 pushed (PR pending); P4 implemented locally
+**Overall status:** 🟢 In progress — L1–L6, P1–P3, K1–K2 complete; P4 PR #16 open; P5 implemented locally
 
 ## Phase Progress
 
@@ -10,7 +10,7 @@
 |-------|-------|--------|-----------------|
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
-| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows + minimum basket flag (pushed, PR pending); P4 — Per-window Apriori + cross-window matching (local, uncommitted) |
+| Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows + minimum basket flag (merged, PR #14); P4 — Per-window Apriori + cross-window matching (PR #16 open); P5 — Lifecycle labels (local, uncommitted) |
 | Recommender & Evaluation | Week 4 | ⬜ Not started | — |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
@@ -34,10 +34,10 @@
 |------|--------|-------|
 | P1 | ✅ Complete | Rule schema + mlxtend API contract + mining helpers (`src/mining.py`, `docs/rule_schema.md`) — merged to main (PR #8) |
 | P2 | ✅ Complete | Static Apriori in `mine_rules()` + 23 tests (`tests/test_mining.py`) — merged to main (PR #9) |
-| P3 | ✅ Complete | Equal-length windows + minimum basket flag in `src/time_compare.py` + 27 tests (`tests/test_time_compare.py`) — pushed to `feat/pragathi`, PR pending |
-| P4 | ✅ Complete | Per-window Apriori + cross-window matching in `src/time_compare.py` + 12 tests — local on `feat/pragathi`; default window `min_support=0.025` |
-| P5 | ⬜ Ready | Depends on P4 (complete locally) |
-| P6 | ⬜ Pending | |
+| P3 | ✅ Complete | Equal-length windows + minimum basket flag in `src/time_compare.py` + 27 tests (`tests/test_time_compare.py`) — merged to main (PR #14) |
+| P4 | ✅ Complete | Per-window Apriori + cross-window matching in `src/time_compare.py` + 12 tests — PR #16 open, awaiting review; default window `min_support=0.025` |
+| P5 | ✅ Complete | Lifecycle labels (stable/emerging/fading/seasonal) in `src/time_compare.py` + 8 tests — local on `feat/pragathi`, awaiting commit/PR |
+| P6 | ⬜ Ready | Depends on P5 (complete locally) |
 | P7 | ⬜ Pending | |
 | P8 | ⬜ Pending | |
 
@@ -69,8 +69,9 @@
 
 ## Active PRs
 
-None — P3 is pushed to `feat/pragathi` and awaiting a PR; P4 changes are
-uncommitted in the working tree.
+- PR #16: P4 — Per-window Apriori + cross-window rule matching (`feat/pragathi` → `main`) — open, awaiting review
+
+P5 changes are uncommitted in the working tree.
 
 ## Merged PRs
 
@@ -85,6 +86,8 @@ uncommitted in the working tree.
 - PR #10: K2 — Antecedent matching and cart exclusion
 - PR #11: L5 — End-to-end pipeline integration
 - PR #12: L6 — Smoke test data flow + before/after row counts
+- PR #13: S1 — Streamlit scaffold, uploader, column mapping, sidebar thresholds
+- PR #14: P3 — Equal-length time windows + minimum basket flag
 
 ## Honesty Rule Compliance
 
@@ -97,8 +100,13 @@ uncommitted in the working tree.
   rows, 1,286 unique rules, 3 rules present in all 12 windows; mining 1.5 s,
   matching 0.03 s. The static 0.02 threshold produced ~158,600 unique rules,
   so the window default is deliberately higher
-- Task codes reflect actual state: L1–L6, P1–P2 and K1–K2 complete/merged;
-  P3 pushed (PR pending); P4 local/uncommitted; P5–P8 and K3–K8 pending
+- P5 measured on full UCI (included windows only): 1,286 rules labelled
+  5 stable, 89 emerging, 57 fading and 1,135 seasonal; full mining + matching
+  + labelling 5.0 s. Definitions: stable = >=75% of included windows and both
+  endpoints; emerging = absent first, present last; fading = present first,
+  absent last; seasonal = remaining patterns
+- Task codes reflect actual state: L1–L6, P1–P3 and K1–K2 complete/merged;
+  P4 PR #16 open; P5 local/uncommitted; P6–P8 and K3–K8 pending
 - No illustrative results presented as real
 
 ---

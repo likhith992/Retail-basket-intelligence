@@ -8,8 +8,11 @@ windows and flag windows that contain too few baskets.
 P4: mine Apriori independently inside each included window and match the
 resulting rules across windows by their stable antecedent+consequent hash.
 
-The window and rule tables produced here are the input contract for P5 (rule
-lifecycle labels), P7 (precomputed store) and the Time Compare tab (S4).
+P5: label each matched rule as stable, emerging, fading or seasonal from its
+presence across the included windows.
+
+The window and rule tables produced here feed P6/P7 (FP-Growth comparison and
+the precomputed store) and the Time Compare tab (S4).
 
 Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
 
@@ -22,6 +25,7 @@ References
 
 from __future__ import annotations
 
+import math
 from typing import Any, TypedDict
 
 import pandas as pd
@@ -50,6 +54,18 @@ DEFAULT_MIN_BASKETS: int = 50
 #: admits far too many itemsets in a window because each window has only a
 #: fraction of the dataset's baskets; 0.025 keeps the UCI rule set manageable.
 DEFAULT_WINDOW_MIN_SUPPORT: float = 0.025
+
+#: A rule must appear in at least this fraction of included windows, including
+#: the first and last, to be labelled ``stable``.
+DEFAULT_STABLE_RATIO: float = 0.75
+
+#: Allowed lifecycle labels, in report order.
+LIFECYCLE_LABELS: tuple[str, ...] = (
+    "stable",
+    "emerging",
+    "fading",
+    "seasonal",
+)
 
 #: Columns of the window table returned by :func:`make_time_windows`.
 WINDOW_COLUMNS: tuple[str, ...] = (
@@ -717,15 +733,163 @@ def match_rules_across_windows(
     ).reset_index(drop=True)
 
 
+def label_rule_lifecycles(
+    rule_windows: pd.DataFrame,
+    windows: pd.DataFrame | None = None,
+    *,
+    stable_ratio: float = DEFAULT_STABLE_RATIO,
+) -> pd.DataFrame:
+    """
+    Label each matched rule as stable, emerging, fading or seasonal.
+
+    Lifecycle is decided from **presence**, not metric magnitude:
+
+    - ``stable``: present in at least ``stable_ratio`` of the included windows,
+      including both the first and the last window.
+    - ``emerging``: not stable, absent in the first window and present in the
+      last window.
+    - ``fading``: not stable, present in the first window and absent in the
+      last window.
+    - ``seasonal``: every remaining pattern, including middle-only, intermittent
+      and single-window rules. The label means "window-specific or irregular",
+      not necessarily an annual season.
+
+    With fewer than two included windows, every rule is labelled ``seasonal``
+    because persistence cannot be measured.
+
+    Parameters
+    ----------
+    rule_windows : pandas.DataFrame
+        Cross-window table from :func:`match_rules_across_windows`. Must have
+        ``rule_id`` and one Boolean presence column per window. Other columns
+        are preserved.
+    windows : pandas.DataFrame or None, optional
+        Window table from :func:`make_time_windows`. When supplied, only
+        windows with ``included == True`` are used, so undersized/excluded
+        windows cannot make a rule look absent. When omitted, every non-summary
+        column in ``rule_windows`` is treated as a window column.
+    stable_ratio : float, optional
+        Minimum presence fraction for ``stable``, by default
+        :data:`DEFAULT_STABLE_RATIO` (0.75). Must be ``0 < stable_ratio <= 1``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A copy of ``rule_windows`` with a ``lifecycle`` column appended. The
+        input is never mutated.
+
+    Raises
+    ------
+    ValueError
+        If an input is not a DataFrame, a required column is missing, a
+        presence column is not Boolean, no included windows are available for
+        labelling, or ``stable_ratio`` is invalid.
+
+    Notes
+    -----
+    Presence is read left-to-right from the window columns. When ``windows``
+    is supplied, its ``window`` order is authoritative and its excluded rows
+    are ignored. Use this mode for normal pipeline output so lifecycle labels
+    are comparable across runs.
+    """
+    if not isinstance(rule_windows, pd.DataFrame):
+        raise ValueError("rule_windows must be a pandas DataFrame")
+
+    _require_columns(rule_windows, ["rule_id"], "rule_windows")
+
+    if isinstance(stable_ratio, bool) or not isinstance(
+        stable_ratio, (int, float)
+    ):
+        raise ValueError("stable_ratio must be greater than 0 and at most 1")
+    ratio = float(stable_ratio)
+    if not 0.0 < ratio <= 1.0:
+        raise ValueError("stable_ratio must be greater than 0 and at most 1")
+
+    if windows is not None:
+        if not isinstance(windows, pd.DataFrame):
+            raise ValueError("windows must be a pandas DataFrame or None")
+        _require_columns(windows, ["window", "included"], "windows")
+
+        window_labels = windows["window"].tolist()
+        if any(
+            not isinstance(label, str) or label == ""
+            for label in window_labels
+        ):
+            raise ValueError("windows.window must contain non-empty strings")
+        if len(window_labels) != len(set(window_labels)):
+            raise ValueError("windows.window must be unique")
+        if not pd.api.types.is_bool_dtype(windows["included"]):
+            raise ValueError("windows.included must be boolean")
+
+        labels = windows.loc[
+            windows["included"].astype(bool), "window"
+        ].tolist()
+    else:
+        labels = [
+            column
+            for column in rule_windows.columns
+            if column not in MATCH_SUMMARY_COLUMNS and column != "lifecycle"
+        ]
+
+    if any(not isinstance(label, str) or label == "" for label in labels):
+        raise ValueError("window column names must be non-empty strings")
+
+    if rule_windows.empty:
+        result = rule_windows.drop(columns=["lifecycle"], errors="ignore").copy()
+        result["lifecycle"] = pd.Series(dtype="object")
+        return result
+
+    if not labels:
+        raise ValueError(
+            "no included windows are available to label rule lifecycles"
+        )
+
+    _require_columns(rule_windows, labels, "rule_windows")
+    for label in labels:
+        if not pd.api.types.is_bool_dtype(rule_windows[label]):
+            raise ValueError(f"rule_windows.{label} must be boolean")
+
+    presence = rule_windows.loc[:, labels].to_numpy(dtype=bool, copy=False)
+    appearances = presence.sum(axis=1)
+    first_present = presence[:, 0]
+    last_present = presence[:, -1]
+    window_count = len(labels)
+    stable_cutoff = math.ceil(window_count * ratio)
+
+    lifecycle: list[str] = []
+    for index in range(len(rule_windows)):
+        count = int(appearances[index])
+        appeared_first = bool(first_present[index])
+        appeared_last = bool(last_present[index])
+
+        if window_count < 2:
+            lifecycle.append("seasonal")
+        elif count >= stable_cutoff and appeared_first and appeared_last:
+            lifecycle.append("stable")
+        elif not appeared_first and appeared_last:
+            lifecycle.append("emerging")
+        elif appeared_first and not appeared_last:
+            lifecycle.append("fading")
+        else:
+            lifecycle.append("seasonal")
+
+    result = rule_windows.drop(columns=["lifecycle"], errors="ignore").copy()
+    result["lifecycle"] = lifecycle
+    return result
+
+
 __all__ = [
     "DEFAULT_MIN_BASKETS",
     "DEFAULT_N_WINDOWS",
+    "DEFAULT_STABLE_RATIO",
     "DEFAULT_WINDOW_MIN_SUPPORT",
+    "LIFECYCLE_LABELS",
     "MATCH_SUMMARY_COLUMNS",
     "WINDOW_COLUMNS",
     "WINDOW_RULE_COLUMNS",
     "TimeWindow",
     "assign_windows",
+    "label_rule_lifecycles",
     "make_time_windows",
     "match_rules_across_windows",
     "mine_window_rules",

@@ -12,11 +12,14 @@ from src.mining import make_rule_id
 from src.time_compare import (
     DEFAULT_MIN_BASKETS,
     DEFAULT_N_WINDOWS,
+    DEFAULT_STABLE_RATIO,
     DEFAULT_WINDOW_MIN_SUPPORT,
+    LIFECYCLE_LABELS,
     MATCH_SUMMARY_COLUMNS,
     WINDOW_COLUMNS,
     WINDOW_RULE_COLUMNS,
     assign_windows,
+    label_rule_lifecycles,
     make_time_windows,
     match_rules_across_windows,
     mine_window_rules,
@@ -119,6 +122,39 @@ def mine_p4_rules(transactions: pd.DataFrame, windows: pd.DataFrame) -> pd.DataF
         max_len=3,
         min_product_frequency=1,
     )
+
+
+def make_lifecycle_frame(patterns: dict[str, list[bool]]) -> pd.DataFrame:
+    """Build a realistic cross-window frame from presence patterns."""
+    labels = [
+        f"W{index:02d}"
+        for index in range(1, len(next(iter(patterns.values()))) + 1)
+    ]
+    rows: list[dict[str, object]] = []
+    for rule_id, presence in patterns.items():
+        present = [
+            label for label, value in zip(labels, presence) if value
+        ]
+        rows.append(
+            {
+                "rule_id": rule_id,
+                "antecedent": [rule_id],
+                "consequent": ["TARGET"],
+                **{
+                    label: value
+                    for label, value in zip(labels, presence)
+                },
+                "appearances": len(present),
+                "windows_present": present,
+                "first_window": present[0] if present else None,
+                "last_window": present[-1] if present else None,
+                "mean_support": 0.1,
+                "mean_confidence": 0.8,
+                "mean_lift": 2.0,
+                "max_lift": 2.0,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -611,6 +647,196 @@ def test_p4_output_is_deterministic():
     first_matrix = match_rules_across_windows(first_rules, windows)
     second_matrix = match_rules_across_windows(second_rules, windows)
     pd.testing.assert_frame_equal(first_matrix, second_matrix)
+
+
+# ---------------------------------------------------------------------------
+# P5: lifecycle labels
+# ---------------------------------------------------------------------------
+
+
+def test_lifecycle_uses_all_four_labels():
+    frame = make_lifecycle_frame(
+        {
+            "R-stable": [True] * 6,
+            "R-mostly": [True, True, True, True, True, False],
+            "R-emerging": [False, False, False, False, True, True],
+            "R-fading": [True, True, False, False, False, False],
+            "R-seasonal": [True, False, True, False, False, True],
+            "R-middle": [False, False, True, False, False, False],
+        }
+    )
+
+    labeled = label_rule_lifecycles(frame)
+    labels = dict(zip(labeled["rule_id"], labeled["lifecycle"]))
+
+    assert labels == {
+        "R-stable": "stable",
+        "R-mostly": "fading",
+        "R-emerging": "emerging",
+        "R-fading": "fading",
+        "R-seasonal": "seasonal",
+        "R-middle": "seasonal",
+    }
+    assert set(labeled["lifecycle"]) == set(LIFECYCLE_LABELS)
+    assert list(labeled.columns)[-1] == "lifecycle"
+
+
+def test_lifecycle_stable_ratio_is_configurable():
+    assert DEFAULT_STABLE_RATIO == 0.75
+    frame = make_lifecycle_frame(
+        {"R-border": [True, False, True, False, False, True]}
+    )
+
+    default = label_rule_lifecycles(frame)
+    relaxed = label_rule_lifecycles(frame, stable_ratio=0.5)
+    strict = label_rule_lifecycles(frame, stable_ratio=1.0)
+
+    assert default.iloc[0]["lifecycle"] == "seasonal"
+    assert relaxed.iloc[0]["lifecycle"] == "stable"
+    assert strict.iloc[0]["lifecycle"] == "seasonal"
+
+
+def test_lifecycle_ignores_excluded_windows():
+    frame = make_lifecycle_frame(
+        {
+            "R-edge": [True, False, True],
+            "R-hidden": [False, False, True],
+        }
+    )
+    windows = pd.DataFrame(
+        {
+            "window": ["W01", "W02", "W03"],
+            "included": [True, True, False],
+        }
+    )
+
+    filtered = label_rule_lifecycles(frame, windows)
+    unfiltered = label_rule_lifecycles(frame)
+
+    assert dict(zip(filtered["rule_id"], filtered["lifecycle"])) == {
+        "R-edge": "fading",
+        "R-hidden": "seasonal",
+    }
+    assert dict(zip(unfiltered["rule_id"], unfiltered["lifecycle"])) == {
+        "R-edge": "seasonal",
+        "R-hidden": "emerging",
+    }
+
+
+def test_lifecycle_with_one_included_window_is_seasonal():
+    frame = make_lifecycle_frame({"R-one": [True]})
+
+    labeled = label_rule_lifecycles(frame)
+
+    assert labeled.iloc[0]["lifecycle"] == "seasonal"
+
+
+def test_lifecycle_empty_frame_gets_lifecycle_column():
+    frame = pd.DataFrame(
+        {
+            "rule_id": pd.Series(dtype="object"),
+            "W01": pd.Series(dtype="bool"),
+            "W02": pd.Series(dtype="bool"),
+        }
+    )
+
+    labeled = label_rule_lifecycles(frame)
+
+    assert labeled.empty
+    assert "lifecycle" in labeled.columns
+    assert labeled["lifecycle"].dtype == object
+
+
+def test_lifecycle_validation():
+    frame = make_lifecycle_frame({"R": [True, False, True]})
+    windows = pd.DataFrame(
+        {
+            "window": ["W01", "W02", "W03"],
+            "included": [True, True, True],
+        }
+    )
+
+    with pytest.raises(ValueError, match="DataFrame"):
+        label_rule_lifecycles("not a dataframe")
+
+    with pytest.raises(ValueError, match="rule_id"):
+        label_rule_lifecycles(frame.drop(columns=["rule_id"]))
+
+    for ratio in (0, 1.1, True, "0.5"):
+        with pytest.raises(ValueError, match="stable_ratio"):
+            label_rule_lifecycles(frame, stable_ratio=ratio)
+
+    with pytest.raises(ValueError, match="included"):
+        label_rule_lifecycles(frame, windows.drop(columns=["included"]))
+
+    with pytest.raises(ValueError, match="boolean"):
+        label_rule_lifecycles(
+            frame,
+            pd.DataFrame(
+                {
+                    "window": ["W01", "W02", "W03"],
+                    "included": [1, 1, 0],
+                }
+            ),
+        )
+
+    non_boolean = frame.copy()
+    non_boolean["W01"] = non_boolean["W01"].astype(int)
+    with pytest.raises(ValueError, match="boolean"):
+        label_rule_lifecycles(non_boolean)
+
+    with pytest.raises(ValueError, match="W04"):
+        label_rule_lifecycles(
+            frame,
+            pd.DataFrame(
+                {
+                    "window": ["W01", "W02", "W03", "W04"],
+                    "included": [True, True, True, True],
+                }
+            ),
+        )
+
+    with pytest.raises(ValueError, match="no included"):
+        label_rule_lifecycles(
+            frame,
+            pd.DataFrame(
+                {
+                    "window": ["W01", "W02", "W03"],
+                    "included": [False, False, False],
+                }
+            ),
+        )
+
+
+def test_lifecycle_input_is_not_mutated():
+    frame = make_lifecycle_frame({"R": [True, False, True]})
+    original = frame.copy(deep=True)
+
+    label_rule_lifecycles(frame)
+    pd.testing.assert_frame_equal(frame, original)
+
+    frame["lifecycle"] = "stale"
+    before_second_call = frame.copy(deep=True)
+    labeled = label_rule_lifecycles(frame)
+
+    pd.testing.assert_frame_equal(frame, before_second_call)
+    assert labeled["lifecycle"].tolist() != ["stale"]
+    assert list(labeled.columns)[-1] == "lifecycle"
+
+
+def test_lifecycle_labels_on_p4_mining_output():
+    transactions, windows = make_p4_rules()
+    rules = mine_p4_rules(transactions, windows)
+    matrix = match_rules_across_windows(rules, windows)
+
+    labeled = label_rule_lifecycles(matrix, windows)
+
+    assert len(labeled) == len(matrix)
+    assert list(labeled.columns)[-1] == "lifecycle"
+    assert get_rule_row(labeled, ["BREAD"], ["BUTTER"])["lifecycle"] == "emerging"
+    assert get_rule_row(labeled, ["COFFEE"], ["CAKE"])["lifecycle"] == "seasonal"
+    assert get_rule_row(labeled, ["TEA"], ["BISCUITS"])["lifecycle"] == "seasonal"
+    assert set(labeled["lifecycle"]) <= set(LIFECYCLE_LABELS)
 
 
 if __name__ == "__main__":
