@@ -1,7 +1,7 @@
 # Recommender Contract (K1)
 
 **Owner:** Khushi K Kantaria (4JK24CS056)
-**Status:** K1 merged (PR #6); K2 merged (PR #10); K3 merged (PR #23); K4 implemented on `feat/khushi` (popularity fallback, PR pending review)
+**Status:** K1 merged (PR #6); K2 merged (PR #10); K3 merged (PR #23); K4 merged (PR #24); K5 time-split holdout implemented on `feat/khushi` (PR pending review)
 **Version:** 1.1 (2026-12-09) — clarifies fallback suggestion fields (§3.4)
 **Code:** `src/recommender.py`
 **Requirement:** REC-01 (`.planning/REQUIREMENTS.md`)

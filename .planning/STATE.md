@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-09  
 **Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L7, P1–P6, K1–K4, S1–S5 complete (S5 PR pending); P7 ready (critical path for K5)
+**Overall status:** 🟢 In progress — L1–L6, P1–P6, K1–K5, S1–S4 complete and merged; L7 code merged via PR #21; S5 Recommend tab merged via PR #25; K6–K8 pending
 
 ## Phase Progress
 
@@ -11,7 +11,7 @@
 | Foundation & Data Contract | Week 1 | ✅ Complete | L1 — UCI download, column inspection, data_loading.py |
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | 🟡 In progress | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20) |
-| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K4 merged (contract, matching, ranking/explanations, fallback); S5 Recommend tab (UI PR pending); K5–K8 pending |
+| Recommender & Evaluation | Week 4 | 🟡 In progress | K1–K5 merged (contract, matching, ranking/explanations, fallback, time-split holdout); S5 Recommend tab UI merged via PR #25; K6–K8 pending |
 | Integration & Performance | Week 5 | ⬜ Not started | — |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
 
@@ -48,7 +48,7 @@
 | K2 | ✅ Complete | Antecedent matching + cart exclusion in `match_rules()` + tests (`tests/test_recommender.py`) — merged to main (PR #10) |
 | K3 | ✅ Complete | Ranking, duplicate resolution, top-K and explanation sentences in `rank_candidates()` + `recommend()` rule-match path + 43 tests — merged via PR #23 |
 | K4 | ✅ Complete | Popularity fallback in `recommend()` (cart exclusion, popularity-desc/product-asc order, top-K, neutral non-rule fields) + 14 tests — merged to main (PR #24) |
-| K5 | ⬜ Pending | Depends on P7 |
+| K5 | ✅ Complete | Time-split holdout: chronological train/test split with no leakage + train-only rule mining in `src/evaluation.py` + 30 tests — `feat/khushi` (PR open, awaiting review); uses P2/P3 infrastructure on main (P7 precomputed store not required for core split) |
 | K6 | ⬜ Pending | Depends on K5 |
 | K7 | ⬜ Pending | Depends on K6 |
 | K8 | ⬜ Pending | Depends on K4 |
@@ -127,8 +127,8 @@
 - S5 verified on full UCI via the UI pipeline: cart `[22698]` with the
   62 S3 rules returns 22697/22699 with lift 18.39 explanations; a
   non-antecedent cart (`POST`) exercises the popularity fallback
-- Task codes reflect actual state: L1–L7, P1–P6, K1–K4 and S1–S5
-  complete/merged (S5 PR pending); P7 ready; P8, L8, K5–K8, S6–S10 pending
+- Task codes reflect actual state: L1–L7, P1–P6, K1–K5 and S1–S5
+  complete/merged; P7 ready; P8, L8, K6–K8, S6–S10 pending
 - No illustrative results presented as real
 
 ---
