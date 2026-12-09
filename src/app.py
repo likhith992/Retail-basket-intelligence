@@ -2,9 +2,9 @@
 Streamlit Interface — App Scaffold (S1)
 =========================================
 Basic Streamlit layout, file uploader shell, column-mapping controls and
-sidebar mining thresholds. The five dashboard tabs are placeholders here;
-their contents are built in S2 (Explore), S3 (Rules), S4 (Time Compare),
-S5 (Recommend) and S6 (Evaluation), and wired to the backend in S7.
+sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
+cleaned data; the remaining tabs are placeholders until S3 (Rules),
+S4 (Time Compare), S5 (Recommend) and S6 (Evaluation), wired together in S7.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -30,8 +30,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
+from src.cleaning import clean_data
 from src.data_loading import REQUIRED_COLUMNS, map_columns
 from src.mining import (
     DEFAULT_MAX_LEN,
@@ -175,6 +177,160 @@ def read_transaction_file(source: Any, suffix: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Explore-tab aggregates (S2) — pure helpers, no Streamlit/Plotly rendering
+# ---------------------------------------------------------------------------
+
+TOP_PRODUCTS_COLUMNS: tuple[str, ...] = (
+    "StockCode", "Description", "label", "quantity_sold", "revenue", "baskets", "lines",
+)
+
+SALES_OVER_TIME_COLUMNS: tuple[str, ...] = ("date", "revenue", "invoices", "quantity")
+
+
+def _display_label(stock_code: Any, description: Any) -> str:
+    """Human label for a product: ``Description (StockCode)``, or just the code."""
+    if description is not None and not (isinstance(description, float) and pd.isna(description)):
+        text = str(description).strip()
+        if text and text.lower() != "nan":
+            return f"{text} ({stock_code})"
+    return str(stock_code)
+
+
+def top_products(df: pd.DataFrame, n: int = 15) -> pd.DataFrame:
+    """
+    Top ``n`` products in cleaned data, ranked by total quantity sold.
+
+    Ties break on revenue, then StockCode. ``Description`` is the first
+    non-null description seen for the StockCode (``""`` when the data has
+    no Description column); ``label`` is the chart-ready display name.
+    Returns an empty frame with ``TOP_PRODUCTS_COLUMNS`` for empty input.
+    """
+    if df.empty or not {"InvoiceNo", "StockCode", "Quantity", "UnitPrice"} <= set(df.columns):
+        return pd.DataFrame(columns=list(TOP_PRODUCTS_COLUMNS))
+
+    work = df.assign(_revenue=df["Quantity"] * df["UnitPrice"])
+    grouped = work.groupby("StockCode", sort=False)
+    top = pd.DataFrame(
+        {
+            "quantity_sold": grouped["Quantity"].sum(),
+            "revenue": grouped["_revenue"].sum(),
+            "baskets": grouped["InvoiceNo"].nunique(),
+            "lines": grouped.size(),
+        }
+    )
+    if "Description" in work.columns:
+        top["Description"] = grouped["Description"].agg(
+            lambda s: s.dropna().iloc[0] if s.notna().any() else ""
+        )
+    else:
+        top["Description"] = ""
+    top = top.reset_index()
+    top["label"] = [
+        _display_label(code, desc)
+        for code, desc in zip(top["StockCode"], top["Description"])
+    ]
+    top = top.sort_values(
+        ["quantity_sold", "revenue", "StockCode"],
+        ascending=[False, False, True],
+    ).head(n)
+    return top.loc[:, list(TOP_PRODUCTS_COLUMNS)].reset_index(drop=True)
+
+
+def basket_sizes(df: pd.DataFrame) -> pd.Series:
+    """Distinct products per invoice (one value per basket)."""
+    if df.empty or not {"InvoiceNo", "StockCode"} <= set(df.columns):
+        return pd.Series(dtype="int64", name="basket_size")
+    return df.groupby("InvoiceNo")["StockCode"].nunique().rename("basket_size")
+
+
+def sales_over_time(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Daily revenue/invoice/quantity totals from cleaned data.
+
+    Rows whose InvoiceDate cannot be parsed are skipped for this view.
+    Returns an empty frame with ``SALES_OVER_TIME_COLUMNS`` when there is
+    nothing parseable.
+    """
+    if df.empty or not {"InvoiceNo", "InvoiceDate", "Quantity", "UnitPrice"} <= set(df.columns):
+        return pd.DataFrame(columns=list(SALES_OVER_TIME_COLUMNS))
+
+    work = df.assign(
+        _date=pd.to_datetime(df["InvoiceDate"], errors="coerce"),
+        _revenue=df["Quantity"] * df["UnitPrice"],
+    )
+    work = work[work["_date"].notna()]
+    if work.empty:
+        return pd.DataFrame(columns=list(SALES_OVER_TIME_COLUMNS))
+
+    grouped = work.groupby(work["_date"].dt.normalize(), sort=True)
+    out = pd.DataFrame(
+        {
+            "revenue": grouped["_revenue"].sum(),
+            "invoices": grouped["InvoiceNo"].nunique(),
+            "quantity": grouped["Quantity"].sum(),
+        }
+    ).reset_index()
+    out = out.rename(columns={"_date": "date"})
+    return out.loc[:, list(SALES_OVER_TIME_COLUMNS)].reset_index(drop=True)
+
+
+def date_bounds(df: pd.DataFrame) -> tuple[str, str]:
+    """First/last parseable InvoiceDate as ISO dates, or ``("—", "—")``."""
+    if df.empty or "InvoiceDate" not in df.columns:
+        return "—", "—"
+    dates = pd.to_datetime(df["InvoiceDate"], errors="coerce").dropna()
+    if dates.empty:
+        return "—", "—"
+    return dates.min().strftime("%Y-%m-%d"), dates.max().strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------------------
+# Explore-tab charts (S2) — Plotly figures from the aggregates above
+# ---------------------------------------------------------------------------
+
+def top_products_chart(top: pd.DataFrame):
+    """Horizontal bar chart of quantity sold per top product."""
+    # Ascending order so the largest bar lands on top of a horizontal chart.
+    plot_df = top.sort_values("quantity_sold", ascending=True)
+    fig = px.bar(
+        plot_df,
+        x="quantity_sold",
+        y="label",
+        orientation="h",
+        labels={"quantity_sold": "Quantity sold", "label": "Product"},
+        hover_data={"revenue": ":,.2f", "baskets": True, "lines": True, "label": False},
+    )
+    fig.update_layout(xaxis_title="Quantity sold", yaxis_title=None)
+    return fig
+
+
+def basket_size_chart(sizes: pd.Series):
+    """Bar chart: how many invoices have each distinct-product count."""
+    counts = sizes.value_counts().sort_index().rename_axis("basket_size").reset_index(name="invoices")
+    fig = px.bar(
+        counts,
+        x="basket_size",
+        y="invoices",
+        labels={"basket_size": "Distinct products per invoice", "invoices": "Invoices"},
+    )
+    fig.update_layout(yaxis_title="Invoices")
+    return fig
+
+
+def sales_over_time_chart(sales: pd.DataFrame):
+    """Line chart of daily revenue."""
+    fig = px.line(
+        sales,
+        x="date",
+        y="revenue",
+        labels={"date": "Date", "revenue": "Revenue"},
+        hover_data={"invoices": True, "quantity": True, "date": True, "revenue": ":,.2f"},
+    )
+    fig.update_layout(yaxis_title="Daily revenue", xaxis_title="Date")
+    return fig
+
+
+# ---------------------------------------------------------------------------
 # Cached loaders (upload/bundled bytes are re-read on every rerun otherwise)
 # ---------------------------------------------------------------------------
 
@@ -186,6 +342,12 @@ def _read_bytes_cached(data: bytes, suffix: str) -> pd.DataFrame:
 @st.cache_data(show_spinner=False)
 def _load_bundled_cached(path: str) -> pd.DataFrame:
     return read_transaction_file(path, Path(path).suffix)
+
+
+@st.cache_data(show_spinner=False)
+def _clean_cached(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Clean mapped data (cached — cleaning reruns on every interaction otherwise)."""
+    return clean_data(df)
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +486,7 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
             st.session_state["data_source_name"] = source_name
             st.success(
                 f"Mapped {len(mapped_df):,} rows × {mapped_df.shape[1]} columns. "
-                "Cleaning and mining tabs build on this in S2–S7."
+                "The tabs below build on this mapped data."
             )
 
     mapped_df = st.session_state.get("mapped_df")
@@ -336,11 +498,10 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tabs (scaffold placeholders — contents land in S2–S6)
+# Explore tab (S2) + remaining tab placeholders (S3–S6)
 # ---------------------------------------------------------------------------
 
 _TAB_PLACEHOLDERS = (
-    ("Explore", "Top products, basket size distribution, sales over time — coming in S2 from cleaned data."),
     ("Rules", "Association rules with support, confidence, and lift metrics — coming in S3."),
     ("Time Compare", "Rule lifecycle labels: stable, emerging, fading, seasonal — coming in S4."),
     ("Recommend", "Cart recommendations with plain-language explanations — coming in S5."),
@@ -348,14 +509,89 @@ _TAB_PLACEHOLDERS = (
 )
 
 
-def render_tabs(has_mapped_data: bool, mapped_rows: int = 0) -> None:
-    tabs = st.tabs([name for name, _ in _TAB_PLACEHOLDERS])
-    for tab, (name, message) in zip(tabs, _TAB_PLACEHOLDERS):
+def render_explore_tab() -> None:
+    """S2: KPIs and Plotly charts from cleaned mapped data."""
+    st.header("Explore")
+
+    mapped_df = st.session_state.get("mapped_df")
+    if mapped_df is None:
+        st.info(
+            "Upload a file and apply the column mapping above — top products, "
+            "basket size distribution and sales over time will appear here "
+            "from the cleaned data."
+        )
+        return
+
+    cleaned_df, report = _clean_cached(mapped_df)
+    st.session_state["cleaned_df"] = cleaned_df
+    st.session_state["cleaning_report"] = report
+
+    st.caption(
+        f"Cleaning: {report['before_rows']:,} → {report['after_rows']:,} rows "
+        f"(removed {report['removed_missing_keys']:,} missing keys, "
+        f"{report['removed_cancelled_invoices']:,} cancelled, "
+        f"{report['removed_nonpositive_qty_price']:,} non-positive qty/price, "
+        f"{report['removed_duplicates']:,} duplicates)."
+    )
+    if cleaned_df.empty:
+        st.warning("No valid rows remain after cleaning — check the column mapping above.")
+        return
+
+    start, end = date_bounds(cleaned_df)
+    kpi_rows, kpi_invoices, kpi_products, kpi_dates = st.columns(4)
+    kpi_rows.metric("Cleaned rows", f"{len(cleaned_df):,}")
+    kpi_invoices.metric("Invoices", f"{cleaned_df['InvoiceNo'].nunique():,}")
+    kpi_products.metric("Products", f"{cleaned_df['StockCode'].nunique():,}")
+    kpi_dates.metric("Date range", f"{start} → {end}" if start != "—" else "—")
+
+    top = top_products(cleaned_df)
+    st.subheader("Top products by quantity sold")
+    if top.empty:
+        st.info("No products to rank in the cleaned data.")
+    else:
+        st.plotly_chart(top_products_chart(top))
+        with st.expander(f"Top {len(top)} products (table)"):
+            st.dataframe(
+                top.drop(columns=["label"]).rename(
+                    columns={
+                        "StockCode": "StockCode",
+                        "Description": "Description",
+                        "quantity_sold": "Quantity sold",
+                        "revenue": "Revenue",
+                        "baskets": "Baskets",
+                        "lines": "Lines",
+                    }
+                )
+            )
+
+    sizes = basket_sizes(cleaned_df)
+    st.subheader("Basket size distribution")
+    if sizes.empty:
+        st.info("No baskets to measure in the cleaned data.")
+    else:
+        st.caption(
+            f"Distinct products per invoice — mean {sizes.mean():.1f}, "
+            f"median {sizes.median():.0f}, max {sizes.max():,.0f} "
+            f"across {len(sizes):,} invoices."
+        )
+        st.plotly_chart(basket_size_chart(sizes))
+
+    sales = sales_over_time(cleaned_df)
+    st.subheader("Sales over time (daily revenue)")
+    if sales.empty:
+        st.info("No parseable InvoiceDate values — sales over time cannot be drawn.")
+    else:
+        st.plotly_chart(sales_over_time_chart(sales))
+
+
+def render_tabs() -> None:
+    tabs = st.tabs(["Explore", *[name for name, _ in _TAB_PLACEHOLDERS]])
+    with tabs[0]:
+        render_explore_tab()
+    for tab, (name, message) in zip(tabs[1:], _TAB_PLACEHOLDERS):
         with tab:
             st.header(name)
             st.info(message)
-            if has_mapped_data and name == "Explore":
-                st.success(f"Mapped data ready ({mapped_rows:,} rows) — Explore charts are built in S2.")
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +614,8 @@ def main() -> None:
     mapped_df = st.session_state.get("mapped_df")
     if raw_df is None:
         st.session_state.pop("mapped_df", None)
+        st.session_state.pop("cleaned_df", None)
+        st.session_state.pop("cleaning_report", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "
@@ -392,10 +630,7 @@ def main() -> None:
         render_column_mapping(raw_df, source_name or "")
         mapped_df = st.session_state.get("mapped_df")
 
-    render_tabs(
-        has_mapped_data=mapped_df is not None,
-        mapped_rows=len(mapped_df) if mapped_df is not None else 0,
-    )
+    render_tabs()
 
 
 if __name__ == "__main__":

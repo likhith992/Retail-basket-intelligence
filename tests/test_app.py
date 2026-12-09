@@ -16,8 +16,17 @@ APP_PATH = str(Path(__file__).resolve().parent.parent / "src" / "app.py")
 
 from src.app import (
     NOT_MAPPED,
+    SALES_OVER_TIME_COLUMNS,
+    TOP_PRODUCTS_COLUMNS,
+    basket_size_chart,
+    basket_sizes,
+    date_bounds,
     read_transaction_file,
+    sales_over_time,
+    sales_over_time_chart,
     suggest_mapping,
+    top_products,
+    top_products_chart,
     validate_mapping,
 )
 
@@ -174,3 +183,133 @@ def test_app_upload_and_mapping_flow():
 
 def test_not_mapped_constant_is_the_placeholder():
     assert NOT_MAPPED.startswith("—")
+
+
+# --- Explore aggregates (S2) ----------------------------------------------
+
+def make_explore_df() -> pd.DataFrame:
+    """Small cleaned-like fixture with hand-computable aggregates."""
+    return pd.DataFrame(
+        {
+            "InvoiceNo": ["1", "1", "2", "2", "3"],
+            "StockCode": ["A", "B", "A", "C", "A"],
+            "Description": ["Apple", "Banana", "Apple", "Cherry", "Apple"],
+            "Quantity": [2, 1, 1, 3, 1],
+            "InvoiceDate": [
+                "2024-01-01 09:00:00",
+                "2024-01-01 09:00:00",
+                "2024-01-02 10:00:00",
+                "2024-01-02 10:00:00",
+                "2024-01-02 11:00:00",
+            ],
+            "UnitPrice": [10.0, 5.0, 10.0, 2.0, 10.0],
+        }
+    )
+
+
+def test_top_products_ranking_and_metrics():
+    top = top_products(make_explore_df())
+    assert list(top.columns) == list(TOP_PRODUCTS_COLUMNS)
+    # A: qty 4, revenue 40, 3 baskets; C: qty 3, revenue 6; B: qty 1, revenue 5
+    assert list(top["StockCode"]) == ["A", "C", "B"]
+    first = top.iloc[0]
+    assert first["quantity_sold"] == 4
+    assert first["revenue"] == pytest.approx(40.0)
+    assert first["baskets"] == 3
+    assert first["lines"] == 3
+    assert first["label"] == "Apple (A)"
+
+
+def test_top_products_limit():
+    top = top_products(make_explore_df(), n=2)
+    assert list(top["StockCode"]) == ["A", "C"]
+
+
+def test_top_products_without_description_column():
+    top = top_products(make_explore_df().drop(columns=["Description"]))
+    assert list(top["label"]) == ["A", "C", "B"]
+    assert (top["Description"] == "").all()
+
+
+def test_top_products_empty_input():
+    empty = make_explore_df().iloc[0:0]
+    top = top_products(empty)
+    assert top.empty
+    assert list(top.columns) == list(TOP_PRODUCTS_COLUMNS)
+
+
+def test_basket_sizes_counts_distinct_products_per_invoice():
+    sizes = basket_sizes(make_explore_df())
+    # Invoice 1: {A, B} = 2; invoice 2: {A, C} = 2; invoice 3: {A} = 1
+    assert sizes.to_dict() == {"1": 2, "2": 2, "3": 1}
+    assert sizes.value_counts().sort_index().to_dict() == {1: 1, 2: 2}
+
+
+def test_basket_sizes_empty_input():
+    assert basket_sizes(make_explore_df().iloc[0:0]).empty
+
+
+def test_sales_over_time_daily_totals():
+    sales = sales_over_time(make_explore_df())
+    assert list(sales.columns) == list(SALES_OVER_TIME_COLUMNS)
+    assert list(sales["date"].dt.strftime("%Y-%m-%d")) == ["2024-01-01", "2024-01-02"]
+    # Day 1: revenue 20 + 5 = 25, 1 invoice, qty 3. Day 2: 10 + 6 + 10 = 26, 2 invoices, qty 5.
+    assert list(sales["revenue"]) == pytest.approx([25.0, 26.0])
+    assert list(sales["invoices"]) == [1, 2]
+    assert list(sales["quantity"]) == [3, 5]
+
+
+def test_sales_over_time_unparseable_dates():
+    df = make_explore_df()
+    df["InvoiceDate"] = "not-a-date"
+    sales = sales_over_time(df)
+    assert sales.empty
+    assert list(sales.columns) == list(SALES_OVER_TIME_COLUMNS)
+
+
+def test_date_bounds():
+    assert date_bounds(make_explore_df()) == ("2024-01-01", "2024-01-02")
+    assert date_bounds(make_explore_df().iloc[0:0]) == ("—", "—")
+
+
+def test_explore_chart_builders_produce_traces():
+    df = make_explore_df()
+    top_fig = top_products_chart(top_products(df))
+    assert len(top_fig.data) == 1
+    # Ascending x so the largest bar renders on top of the horizontal chart.
+    assert list(top_fig.data[0].x) == [1, 3, 4]
+
+    basket_fig = basket_size_chart(basket_sizes(df))
+    assert len(basket_fig.data) == 1
+    assert list(basket_fig.data[0].x) == [1, 2]
+    assert list(basket_fig.data[0].y) == [1, 2]
+
+    sales_fig = sales_over_time_chart(sales_over_time(df))
+    assert len(sales_fig.data) == 1
+    assert list(sales_fig.data[0].y) == pytest.approx([25.0, 26.0])
+
+
+def test_app_explore_tab_after_upload_and_mapping():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+
+    csv_bytes = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"1001,A,Apple,2,2024-01-01,10.0\n"
+        b"1001,B,Banana,1,2024-01-01,5.0\n"
+        b"1002,A,Apple,1,2024-01-02,10.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
+    assert not at.exception
+    at.button[0].click().run()
+    assert not at.exception
+
+    # Explore tab cleaned the mapped data and stored it for later tabs.
+    cleaned = at.session_state["cleaned_df"]
+    assert len(cleaned) == 3
+    assert at.session_state["cleaning_report"]["after_rows"] == 3
+
+    metric_labels = {m.label for m in at.metric}
+    assert {"Cleaned rows", "Invoices", "Products", "Date range"} <= metric_labels

@@ -57,7 +57,7 @@
 | Code | Status | Notes |
 |------|--------|-------|
 | S1 | ✅ Complete | Streamlit scaffold, uploader, column-mapping UI, sidebar thresholds — `src/app.py`, `streamlit_app.py`, `tests/test_app.py` (19 tests) |
-| S2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
+| S2 | ✅ Complete | Explore tab: KPIs, top products, basket size distribution, daily sales (Plotly) from cleaned data — `src/app.py`, `tests/test_app.py` (11 new tests) |
 | S3 | ⬜ Pending | Depends on P2 |
 | S4 | ⬜ Pending | Depends on P6 |
 | S5 | ⬜ Pending | Depends on K4 |
