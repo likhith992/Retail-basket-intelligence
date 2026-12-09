@@ -57,8 +57,8 @@
 | Code | Status | Notes |
 |------|--------|-------|
 | S1 | ✅ Complete | Streamlit scaffold, uploader, column-mapping UI, sidebar thresholds — `src/app.py`, `streamlit_app.py`, `tests/test_app.py` (19 tests) |
-| S2 | ⬜ Ready | Depends on L4 — L4 complete, can start |
-| S3 | ⬜ Pending | Depends on P2 |
+| S2 | ✅ Complete | Explore tab: KPIs, top products, basket size distribution, daily sales (Plotly) from cleaned data — `src/app.py`, `tests/test_app.py` (11 new tests) |
+| S3 | ✅ Complete | Rules tab: on-demand Apriori mining (sidebar thresholds) + rule table with support/confidence/lift, CSV download — `src/app.py`, `tests/test_app.py` (7 new tests). Reproduces P2's 62 rules on bundled UCI at defaults |
 | S4 | ⬜ Pending | Depends on P6 |
 | S5 | ⬜ Pending | Depends on K4 |
 | S6 | ⬜ Pending | Depends on K7 |

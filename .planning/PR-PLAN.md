@@ -93,8 +93,8 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | PR | Content | Files | Acceptance | Depends on | Status |
 |----|---------|-------|------------|------------|--------|
 | S1 | Scaffold Streamlit project; basic app layout; file uploader; sidebar for mining thresholds | `src/app.py`, `streamlit_app.py` | App runs locally; uploader accepts CSV/Excel; sidebar sliders functional | L1 | ✅ Complete — `feat/sba` (local, PR pending): uploader + column-mapping shell + thresholds aligned to `mining.py` defaults; `tests/test_app.py` passing |
-| S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ⬜ Ready — L4 complete, can start |
-| S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ⬜ Pending |
+| S2 | Build Explore tab UI: top products, basket size distribution, sales over time (Plotly) | `src/app.py` | Explore tab displays charts from cleaned data | L4 | ✅ Complete — `feat/sba`: KPIs + 3 Plotly charts from cached `clean_data()` output; helpers `top_products`/`basket_sizes`/`sales_over_time` tested in `tests/test_app.py` |
+| S3 | Build Rules tab UI: rule table with support/confidence/lift metrics | `src/app.py` | Rules tab displays mined rules with metrics | P2 | ✅ Complete — `feat/sba`: Mine-rules button (basket matrix + `mine_rules`, cached), display table via `format_rules_for_display`, StockCode stringification for Excel-sourced codes; `tests/test_app.py` |
 | S4 | Build Time Compare tab UI: rule lifecycle labels | `src/app.py` | Time Compare tab shows labeled rules across windows | P6 | ⬜ Pending |
 | S5 | Build Recommend tab UI: cart multiselect + explained suggestions | `src/app.py` | Cart input returns ranked suggestions with explanation text | K4 | ⬜ Pending |
 | S6 | Build Evaluation tab UI: hit-rate @ K chart vs popularity baseline | `src/app.py` | Evaluation tab shows hit-rate comparison | K7 | ⬜ Pending |

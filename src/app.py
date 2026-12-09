@@ -2,9 +2,10 @@
 Streamlit Interface — App Scaffold (S1)
 =========================================
 Basic Streamlit layout, file uploader shell, column-mapping controls and
-sidebar mining thresholds. The five dashboard tabs are placeholders here;
-their contents are built in S2 (Explore), S3 (Rules), S4 (Time Compare),
-S5 (Recommend) and S6 (Evaluation), and wired to the backend in S7.
+sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
+cleaned data and the Rules tab (S3) mines/displays association rules; the
+remaining tabs are placeholders until S4 (Time Compare), S5 (Recommend)
+and S6 (Evaluation), wired together in S7.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -20,6 +21,7 @@ import hashlib
 import io
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -30,14 +32,19 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
+from src.basket_matrix import build_basket_matrix, build_stockcode_lookup
+from src.cleaning import clean_data
 from src.data_loading import REQUIRED_COLUMNS, map_columns
 from src.mining import (
     DEFAULT_MAX_LEN,
     DEFAULT_MIN_CONFIDENCE,
     DEFAULT_MIN_LIFT,
     DEFAULT_MIN_SUPPORT,
+    empty_rules_frame,
+    mine_rules,
 )
 
 #: Bundled demonstration dataset (UCI Online Retail), if present locally.
@@ -175,6 +182,160 @@ def read_transaction_file(source: Any, suffix: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Explore-tab aggregates (S2) — pure helpers, no Streamlit/Plotly rendering
+# ---------------------------------------------------------------------------
+
+TOP_PRODUCTS_COLUMNS: tuple[str, ...] = (
+    "StockCode", "Description", "label", "quantity_sold", "revenue", "baskets", "lines",
+)
+
+SALES_OVER_TIME_COLUMNS: tuple[str, ...] = ("date", "revenue", "invoices", "quantity")
+
+
+def _display_label(stock_code: Any, description: Any) -> str:
+    """Human label for a product: ``Description (StockCode)``, or just the code."""
+    if description is not None and not (isinstance(description, float) and pd.isna(description)):
+        text = str(description).strip()
+        if text and text.lower() != "nan":
+            return f"{text} ({stock_code})"
+    return str(stock_code)
+
+
+def top_products(df: pd.DataFrame, n: int = 15) -> pd.DataFrame:
+    """
+    Top ``n`` products in cleaned data, ranked by total quantity sold.
+
+    Ties break on revenue, then StockCode. ``Description`` is the first
+    non-null description seen for the StockCode (``""`` when the data has
+    no Description column); ``label`` is the chart-ready display name.
+    Returns an empty frame with ``TOP_PRODUCTS_COLUMNS`` for empty input.
+    """
+    if df.empty or not {"InvoiceNo", "StockCode", "Quantity", "UnitPrice"} <= set(df.columns):
+        return pd.DataFrame(columns=list(TOP_PRODUCTS_COLUMNS))
+
+    work = df.assign(_revenue=df["Quantity"] * df["UnitPrice"])
+    grouped = work.groupby("StockCode", sort=False)
+    top = pd.DataFrame(
+        {
+            "quantity_sold": grouped["Quantity"].sum(),
+            "revenue": grouped["_revenue"].sum(),
+            "baskets": grouped["InvoiceNo"].nunique(),
+            "lines": grouped.size(),
+        }
+    )
+    if "Description" in work.columns:
+        top["Description"] = grouped["Description"].agg(
+            lambda s: s.dropna().iloc[0] if s.notna().any() else ""
+        )
+    else:
+        top["Description"] = ""
+    top = top.reset_index()
+    top["label"] = [
+        _display_label(code, desc)
+        for code, desc in zip(top["StockCode"], top["Description"])
+    ]
+    top = top.sort_values(
+        ["quantity_sold", "revenue", "StockCode"],
+        ascending=[False, False, True],
+    ).head(n)
+    return top.loc[:, list(TOP_PRODUCTS_COLUMNS)].reset_index(drop=True)
+
+
+def basket_sizes(df: pd.DataFrame) -> pd.Series:
+    """Distinct products per invoice (one value per basket)."""
+    if df.empty or not {"InvoiceNo", "StockCode"} <= set(df.columns):
+        return pd.Series(dtype="int64", name="basket_size")
+    return df.groupby("InvoiceNo")["StockCode"].nunique().rename("basket_size")
+
+
+def sales_over_time(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Daily revenue/invoice/quantity totals from cleaned data.
+
+    Rows whose InvoiceDate cannot be parsed are skipped for this view.
+    Returns an empty frame with ``SALES_OVER_TIME_COLUMNS`` when there is
+    nothing parseable.
+    """
+    if df.empty or not {"InvoiceNo", "InvoiceDate", "Quantity", "UnitPrice"} <= set(df.columns):
+        return pd.DataFrame(columns=list(SALES_OVER_TIME_COLUMNS))
+
+    work = df.assign(
+        _date=pd.to_datetime(df["InvoiceDate"], errors="coerce"),
+        _revenue=df["Quantity"] * df["UnitPrice"],
+    )
+    work = work[work["_date"].notna()]
+    if work.empty:
+        return pd.DataFrame(columns=list(SALES_OVER_TIME_COLUMNS))
+
+    grouped = work.groupby(work["_date"].dt.normalize(), sort=True)
+    out = pd.DataFrame(
+        {
+            "revenue": grouped["_revenue"].sum(),
+            "invoices": grouped["InvoiceNo"].nunique(),
+            "quantity": grouped["Quantity"].sum(),
+        }
+    ).reset_index()
+    out = out.rename(columns={"_date": "date"})
+    return out.loc[:, list(SALES_OVER_TIME_COLUMNS)].reset_index(drop=True)
+
+
+def date_bounds(df: pd.DataFrame) -> tuple[str, str]:
+    """First/last parseable InvoiceDate as ISO dates, or ``("—", "—")``."""
+    if df.empty or "InvoiceDate" not in df.columns:
+        return "—", "—"
+    dates = pd.to_datetime(df["InvoiceDate"], errors="coerce").dropna()
+    if dates.empty:
+        return "—", "—"
+    return dates.min().strftime("%Y-%m-%d"), dates.max().strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------------------
+# Explore-tab charts (S2) — Plotly figures from the aggregates above
+# ---------------------------------------------------------------------------
+
+def top_products_chart(top: pd.DataFrame):
+    """Horizontal bar chart of quantity sold per top product."""
+    # Ascending order so the largest bar lands on top of a horizontal chart.
+    plot_df = top.sort_values("quantity_sold", ascending=True)
+    fig = px.bar(
+        plot_df,
+        x="quantity_sold",
+        y="label",
+        orientation="h",
+        labels={"quantity_sold": "Quantity sold", "label": "Product"},
+        hover_data={"revenue": ":,.2f", "baskets": True, "lines": True, "label": False},
+    )
+    fig.update_layout(xaxis_title="Quantity sold", yaxis_title=None)
+    return fig
+
+
+def basket_size_chart(sizes: pd.Series):
+    """Bar chart: how many invoices have each distinct-product count."""
+    counts = sizes.value_counts().sort_index().rename_axis("basket_size").reset_index(name="invoices")
+    fig = px.bar(
+        counts,
+        x="basket_size",
+        y="invoices",
+        labels={"basket_size": "Distinct products per invoice", "invoices": "Invoices"},
+    )
+    fig.update_layout(yaxis_title="Invoices")
+    return fig
+
+
+def sales_over_time_chart(sales: pd.DataFrame):
+    """Line chart of daily revenue."""
+    fig = px.line(
+        sales,
+        x="date",
+        y="revenue",
+        labels={"date": "Date", "revenue": "Revenue"},
+        hover_data={"invoices": True, "quantity": True, "date": True, "revenue": ":,.2f"},
+    )
+    fig.update_layout(yaxis_title="Daily revenue", xaxis_title="Date")
+    return fig
+
+
+# ---------------------------------------------------------------------------
 # Cached loaders (upload/bundled bytes are re-read on every rerun otherwise)
 # ---------------------------------------------------------------------------
 
@@ -186,6 +347,176 @@ def _read_bytes_cached(data: bytes, suffix: str) -> pd.DataFrame:
 @st.cache_data(show_spinner=False)
 def _load_bundled_cached(path: str) -> pd.DataFrame:
     return read_transaction_file(path, Path(path).suffix)
+
+
+@st.cache_data(show_spinner=False)
+def _clean_cached(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Clean mapped data (cached — cleaning reruns on every interaction otherwise)."""
+    return clean_data(df)
+
+
+@st.cache_data(show_spinner=False)
+def _build_basket_cached(
+    df: pd.DataFrame, min_product_frequency: int
+) -> tuple[pd.DataFrame, int, int]:
+    return build_basket_matrix(df, min_product_frequency=min_product_frequency)
+
+
+@st.cache_data(show_spinner=False)
+def _mine_cached(
+    basket_matrix: pd.DataFrame,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+) -> pd.DataFrame:
+    return mine_rules(
+        basket_matrix,
+        min_support=min_support,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        max_len=max_len,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Rules-tab helpers (S3) — pure logic, no Streamlit rendering
+# ---------------------------------------------------------------------------
+
+#: Columns of the display-ready rules table.
+DISPLAY_RULE_COLUMNS: tuple[str, ...] = (
+    "Rule ID", "Antecedent", "Consequent", "Support", "Confidence", "Lift",
+)
+
+
+def build_label_map(df: pd.DataFrame) -> dict[str, str]:
+    """
+    StockCode → display Description map for rule labels.
+
+    Uses Likhith's StockCode lookup (clean codes) and fills conflicted
+    codes with their most frequent description. Returns ``{}`` when the
+    data has no Description column — callers fall back to StockCodes.
+    """
+    if df.empty or "Description" not in df.columns or "StockCode" not in df.columns:
+        return {}
+
+    lookup_df, conflicts_df = build_stockcode_lookup(_stringify_stock_codes(df))
+    labels = {
+        str(code): str(desc)
+        for code, desc in zip(lookup_df["StockCode"], lookup_df["Description"])
+    }
+    if not conflicts_df.empty:
+        # L3 sorts conflicts by count descending per code, so the first
+        # row per StockCode is its most frequent description.
+        firsts = conflicts_df.drop_duplicates("StockCode", keep="first")
+        for code, desc in zip(firsts["StockCode"], firsts["Description"]):
+            labels.setdefault(str(code), str(desc))
+    return labels
+
+
+def _format_itemset(items: Iterable[Any], labels: dict[str, str]) -> str:
+    parts = []
+    for code in items:
+        code = str(code)
+        desc = labels.get(code)
+        parts.append(f"{desc} ({code})" if desc and desc != code else code)
+    return ", ".join(parts)
+
+
+def format_rules_for_display(
+    rules: pd.DataFrame, labels: Optional[dict[str, str]] = None
+) -> pd.DataFrame:
+    """
+    Display-ready rules table: itemsets as readable strings, metrics rounded.
+
+    Row order is preserved (``mine_rules`` sorts by lift/confidence/support).
+    Returns an empty frame with ``DISPLAY_RULE_COLUMNS`` for empty rules.
+    """
+    labels = labels or {}
+    if rules.empty:
+        return pd.DataFrame(columns=list(DISPLAY_RULE_COLUMNS))
+    return pd.DataFrame(
+        {
+            "Rule ID": rules["rule_id"].astype(str),
+            "Antecedent": [_format_itemset(a, labels) for a in rules["antecedent"]],
+            "Consequent": [_format_itemset(c, labels) for c in rules["consequent"]],
+            "Support": rules["support"].astype(float).round(4),
+            "Confidence": rules["confidence"].astype(float).round(4),
+            "Lift": rules["lift"].astype(float).round(4),
+        }
+    )
+
+
+def _stringify_stock_codes(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return a copy with StockCode values normalised to strings.
+
+    Excel-sourced files can yield numeric StockCodes (ints/floats) that
+    ``mine_rules`` rightly rejects; product keys must be strings.
+    Integral floats (``71053.0``) normalise to ``"71053"``, not
+    ``"71053.0"``.
+    """
+    work = df.copy()
+
+    def _code(value: Any) -> str:
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+
+    work["StockCode"] = work["StockCode"].map(_code)
+    return work
+
+
+def mine_rules_for_ui(
+    cleaned_df: pd.DataFrame,
+    *,
+    min_support: float,
+    min_confidence: float,
+    min_lift: float,
+    max_len: Optional[int],
+    min_product_frequency: int = 5,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """
+    Build the basket matrix and mine static rules for the Rules tab.
+
+    Returns the rule DataFrame from ``mine_rules`` plus an info dict
+    (basket/product counts, parameters used, mining runtime in seconds)
+    for display and staleness checks. Empty/filtered inputs yield the
+    canonical empty rules frame instead of raising. StockCodes are
+    normalised to strings first (see ``_stringify_stock_codes``).
+    """
+    if cleaned_df.empty or "StockCode" not in cleaned_df.columns:
+        info = {
+            "baskets": 0, "products_before": 0, "products_after": 0,
+            "min_product_frequency": int(min_product_frequency),
+            "min_support": float(min_support), "min_confidence": float(min_confidence),
+            "min_lift": float(min_lift),
+            "max_len": None if max_len is None else int(max_len),
+            "runtime_s": 0.0,
+        }
+        return empty_rules_frame(), info
+
+    basket_matrix, before, after = _build_basket_cached(
+        _stringify_stock_codes(cleaned_df), int(min_product_frequency)
+    )
+    started = time.perf_counter()
+    rules = _mine_cached(
+        basket_matrix,
+        float(min_support), float(min_confidence), float(min_lift),
+        None if max_len is None else int(max_len),
+    )
+    info = {
+        "baskets": int(basket_matrix.shape[0]),
+        "products_before": int(before),
+        "products_after": int(after),
+        "min_product_frequency": int(min_product_frequency),
+        "min_support": float(min_support),
+        "min_confidence": float(min_confidence),
+        "min_lift": float(min_lift),
+        "max_len": None if max_len is None else int(max_len),
+        "runtime_s": round(time.perf_counter() - started, 3),
+    }
+    return rules, info
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +655,7 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
             st.session_state["data_source_name"] = source_name
             st.success(
                 f"Mapped {len(mapped_df):,} rows × {mapped_df.shape[1]} columns. "
-                "Cleaning and mining tabs build on this in S2–S7."
+                "The tabs below build on this mapped data."
             )
 
     mapped_df = st.session_state.get("mapped_df")
@@ -336,26 +667,213 @@ def render_column_mapping(raw_df: pd.DataFrame, source_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tabs (scaffold placeholders — contents land in S2–S6)
+# Explore tab (S2), Rules tab (S3) + remaining tab placeholders (S4–S6)
 # ---------------------------------------------------------------------------
 
 _TAB_PLACEHOLDERS = (
-    ("Explore", "Top products, basket size distribution, sales over time — coming in S2 from cleaned data."),
-    ("Rules", "Association rules with support, confidence, and lift metrics — coming in S3."),
     ("Time Compare", "Rule lifecycle labels: stable, emerging, fading, seasonal — coming in S4."),
     ("Recommend", "Cart recommendations with plain-language explanations — coming in S5."),
     ("Evaluation", "Hit-rate @ K vs most-popular baseline — coming in S6."),
 )
 
 
-def render_tabs(has_mapped_data: bool, mapped_rows: int = 0) -> None:
-    tabs = st.tabs([name for name, _ in _TAB_PLACEHOLDERS])
-    for tab, (name, message) in zip(tabs, _TAB_PLACEHOLDERS):
+def render_explore_tab() -> None:
+    """S2: KPIs and Plotly charts from cleaned mapped data."""
+    st.header("Explore")
+
+    mapped_df = st.session_state.get("mapped_df")
+    if mapped_df is None:
+        st.info(
+            "Upload a file and apply the column mapping above — top products, "
+            "basket size distribution and sales over time will appear here "
+            "from the cleaned data."
+        )
+        return
+
+    cleaned_df, report = _clean_cached(mapped_df)
+    st.session_state["cleaned_df"] = cleaned_df
+    st.session_state["cleaning_report"] = report
+
+    st.caption(
+        f"Cleaning: {report['before_rows']:,} → {report['after_rows']:,} rows "
+        f"(removed {report['removed_missing_keys']:,} missing keys, "
+        f"{report['removed_cancelled_invoices']:,} cancelled, "
+        f"{report['removed_nonpositive_qty_price']:,} non-positive qty/price, "
+        f"{report['removed_duplicates']:,} duplicates)."
+    )
+    if cleaned_df.empty:
+        st.warning("No valid rows remain after cleaning — check the column mapping above.")
+        return
+
+    start, end = date_bounds(cleaned_df)
+    kpi_rows, kpi_invoices, kpi_products, kpi_dates = st.columns(4)
+    kpi_rows.metric("Cleaned rows", f"{len(cleaned_df):,}")
+    kpi_invoices.metric("Invoices", f"{cleaned_df['InvoiceNo'].nunique():,}")
+    kpi_products.metric("Products", f"{cleaned_df['StockCode'].nunique():,}")
+    kpi_dates.metric("Date range", f"{start} → {end}" if start != "—" else "—")
+
+    top = top_products(cleaned_df)
+    st.subheader("Top products by quantity sold")
+    if top.empty:
+        st.info("No products to rank in the cleaned data.")
+    else:
+        st.plotly_chart(top_products_chart(top))
+        with st.expander(f"Top {len(top)} products (table)"):
+            st.dataframe(
+                top.drop(columns=["label"]).rename(
+                    columns={
+                        "StockCode": "StockCode",
+                        "Description": "Description",
+                        "quantity_sold": "Quantity sold",
+                        "revenue": "Revenue",
+                        "baskets": "Baskets",
+                        "lines": "Lines",
+                    }
+                )
+            )
+
+    sizes = basket_sizes(cleaned_df)
+    st.subheader("Basket size distribution")
+    if sizes.empty:
+        st.info("No baskets to measure in the cleaned data.")
+    else:
+        st.caption(
+            f"Distinct products per invoice — mean {sizes.mean():.1f}, "
+            f"median {sizes.median():.0f}, max {sizes.max():,.0f} "
+            f"across {len(sizes):,} invoices."
+        )
+        st.plotly_chart(basket_size_chart(sizes))
+
+    sales = sales_over_time(cleaned_df)
+    st.subheader("Sales over time (daily revenue)")
+    if sales.empty:
+        st.info("No parseable InvoiceDate values — sales over time cannot be drawn.")
+    else:
+        st.plotly_chart(sales_over_time_chart(sales))
+
+
+def render_rules_tab() -> None:
+    """S3: mine static Apriori rules on demand and display the rule table."""
+    st.header("Rules")
+
+    cleaned_df = st.session_state.get("cleaned_df")
+    if cleaned_df is None:
+        mapped_df = st.session_state.get("mapped_df")
+        if mapped_df is None:
+            st.info(
+                "Upload a file and apply the column mapping above — mined "
+                "association rules with support, confidence and lift will "
+                "appear here. Set thresholds in the sidebar first."
+            )
+            return
+        cleaned_df, report = _clean_cached(mapped_df)
+        st.session_state["cleaned_df"] = cleaned_df
+        st.session_state["cleaning_report"] = report
+
+    if cleaned_df.empty:
+        st.warning("No valid rows after cleaning — check the column mapping above.")
+        return
+
+    thresholds = st.session_state.get(
+        "thresholds",
+        {
+            "min_support": float(DEFAULT_MIN_SUPPORT),
+            "min_confidence": float(DEFAULT_MIN_CONFIDENCE),
+            "min_lift": float(DEFAULT_MIN_LIFT),
+            "max_len": int(DEFAULT_MAX_LEN),
+        },
+    )
+
+    control_col, button_col = st.columns([2, 1])
+    with control_col:
+        min_product_frequency = st.number_input(
+            "Min product frequency (baskets)",
+            min_value=1, step=1, value=5,
+            key="rules_min_product_frequency",
+            help="Products appearing in fewer baskets than this are excluded "
+                 "from the basket matrix (memory guard for large files; "
+                 "lower it for small demo files).",
+        )
+    with button_col:
+        st.write("")  # align with the number input
+        mine_clicked = st.button("Mine rules", key="mine_rules_button")
+
+    if mine_clicked:
+        rules, info = mine_rules_for_ui(
+            cleaned_df,
+            min_support=thresholds["min_support"],
+            min_confidence=thresholds["min_confidence"],
+            min_lift=thresholds["min_lift"],
+            max_len=thresholds["max_len"],
+            min_product_frequency=int(min_product_frequency),
+        )
+        st.session_state["rules_df"] = rules
+        st.session_state["rules_info"] = info
+
+    rules = st.session_state.get("rules_df")
+    info = st.session_state.get("rules_info")
+    if rules is None or info is None:
+        st.info(
+            "No rules mined yet — click **Mine rules** to run Apriori on the "
+            "cleaned baskets using the sidebar thresholds."
+        )
+        return
+
+    current_params = {
+        "min_support": float(thresholds["min_support"]),
+        "min_confidence": float(thresholds["min_confidence"]),
+        "min_lift": float(thresholds["min_lift"]),
+        "max_len": thresholds["max_len"],
+        "min_product_frequency": int(min_product_frequency),
+    }
+    if any(info.get(key) != value for key, value in current_params.items()):
+        st.warning(
+            "Thresholds changed since the last mining run — click "
+            "**Mine rules** again to refresh the table."
+        )
+
+    st.caption(
+        f"Mined {len(rules):,} rules from {info['baskets']:,} baskets × "
+        f"{info['products_after']:,} products "
+        f"({info['products_before']:,} before frequency filter ≥ "
+        f"{info['min_product_frequency']}) at support ≥ {info['min_support']:.3f}, "
+        f"confidence ≥ {info['min_confidence']:.2f}, lift ≥ {info['min_lift']:.1f}, "
+        f"max_len = {info['max_len']} in {info['runtime_s']:.2f} s."
+    )
+
+    if rules.empty:
+        st.warning(
+            "No rules passed the current thresholds — try lowering Min Support "
+            "or Min Confidence in the sidebar, or the product frequency above."
+        )
+        return
+
+    metric_count, metric_lift, metric_conf = st.columns(3)
+    metric_count.metric("Rules found", f"{len(rules):,}")
+    metric_lift.metric("Max lift", f"{rules['lift'].max():.2f}")
+    metric_conf.metric("Max confidence", f"{rules['confidence'].max():.2f}")
+
+    display = format_rules_for_display(rules, build_label_map(cleaned_df))
+    st.dataframe(display)
+    st.download_button(
+        "Download rules (CSV)",
+        data=display.to_csv(index=False).encode("utf-8"),
+        file_name="rules.csv",
+        mime="text/csv",
+        key="download_rules_button",
+    )
+
+
+def render_tabs() -> None:
+    tabs = st.tabs(["Explore", "Rules", *[name for name, _ in _TAB_PLACEHOLDERS]])
+    with tabs[0]:
+        render_explore_tab()
+    with tabs[1]:
+        render_rules_tab()
+    for tab, (name, message) in zip(tabs[2:], _TAB_PLACEHOLDERS):
         with tab:
             st.header(name)
             st.info(message)
-            if has_mapped_data and name == "Explore":
-                st.success(f"Mapped data ready ({mapped_rows:,} rows) — Explore charts are built in S2.")
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +896,10 @@ def main() -> None:
     mapped_df = st.session_state.get("mapped_df")
     if raw_df is None:
         st.session_state.pop("mapped_df", None)
+        st.session_state.pop("cleaned_df", None)
+        st.session_state.pop("cleaning_report", None)
+        st.session_state.pop("rules_df", None)
+        st.session_state.pop("rules_info", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "
@@ -392,10 +914,7 @@ def main() -> None:
         render_column_mapping(raw_df, source_name or "")
         mapped_df = st.session_state.get("mapped_df")
 
-    render_tabs(
-        has_mapped_data=mapped_df is not None,
-        mapped_rows=len(mapped_df) if mapped_df is not None else 0,
-    )
+    render_tabs()
 
 
 if __name__ == "__main__":
