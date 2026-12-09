@@ -1,6 +1,6 @@
 # State: Retail Basket Intelligence
 
-**Last updated:** 2026-12-09  
+**Last updated:** 2026-12-10  
 **Current phase:** Week 3 — Time-Aware Comparison  
 **Overall status:** 🟢 In progress — L1–L8, P1–P6, K1–K8, S1–S6 complete/merged (S6 PR pending); P7 in open PR #31 (critical path for S7)
 
@@ -27,7 +27,7 @@
 | L5 | ✅ Complete | End-to-end pipeline in `src/pipeline_integration.py` + `tests/test_pipeline.py` — merged to main (PR #11) |
 | L6 | ✅ Complete | Smoke tests + before/after row counts in `tests/test_pipeline.py` — merged to main (PR #12) |
 | L7 | ✅ Complete | End-to-end pipeline integration smoke tests in `tests/test_pipeline.py` — merged to main (PRs #21/#22) |
-| L8 | ✅ Complete | Data quality report tests in `tests/test_pipeline.py` — merged to main (PR #22) |
+| L8 | ✅ Complete | Data quality report tests in `tests/test_pipeline.py` — merged to main (PR #33) |
 
 ### Pragathi (P1–P8)
 | Code | Status | Notes |
