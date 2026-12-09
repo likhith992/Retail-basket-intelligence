@@ -11,8 +11,11 @@ resulting rules across windows by their stable antecedent+consequent hash.
 P5: label each matched rule as stable, emerging, fading or seasonal from its
 presence across the included windows.
 
-The window and rule tables produced here feed P6/P7 (FP-Growth comparison and
-the precomputed store) and the Time Compare tab (S4).
+P6 adds an optional ``algorithm="fpgrowth"`` switch to per-window mining for
+the Apriori/FP-Growth comparison.
+
+The window and rule tables produced here feed P7 (precomputed store) and the
+Time Compare tab (S4).
 
 Owned by: Pragathi M Prabhu (4JK24CS082) — Association Rule Mining & Time Analysis
 
@@ -36,6 +39,7 @@ from src.mining import (
     DEFAULT_MIN_CONFIDENCE,
     DEFAULT_MIN_LIFT,
     DEFAULT_MIN_SUPPORT,
+    MINING_ALGORITHMS,
     canonicalize_itemset,
     empty_rules_frame,
     make_rule_id,
@@ -415,10 +419,11 @@ def mine_window_rules(
     min_lift: float = DEFAULT_MIN_LIFT,
     max_len: int | None = DEFAULT_MAX_LEN,
     min_product_frequency: int = 5,
+    algorithm: str = "apriori",
     date_column: str = "InvoiceDate",
 ) -> pd.DataFrame:
     """
-    Mine Apriori rules independently inside each included time window.
+    Mine rules independently inside each included time window.
 
     Every window uses the same thresholds, so differences between windows are
     driven by the data rather than by changing parameters. Excluded
@@ -446,6 +451,9 @@ def mine_window_rules(
     min_product_frequency : int, optional
         Minimum number of baskets a product must appear in within a window,
         by default 5. Must be an integer ``>= 1``.
+    algorithm : {"apriori", "fpgrowth"}, optional
+        Frequent-itemset miner, by default ``"apriori"``. Use ``"fpgrowth"``
+        for the optional P6 comparison; both produce the same output contract.
     date_column : str, optional
         Timestamp column, by default ``"InvoiceDate"``.
 
@@ -459,8 +467,9 @@ def mine_window_rules(
     Raises
     ------
     ValueError
-        If the inputs are invalid, a threshold is invalid, or
-        ``min_product_frequency`` is invalid.
+        If the inputs are invalid, a threshold is invalid,
+        ``min_product_frequency`` is invalid, or ``algorithm`` is not one of
+        :data:`src.mining.MINING_ALGORITHMS`.
 
     Notes
     -----
@@ -492,6 +501,8 @@ def mine_window_rules(
         min_lift=min_lift,
         max_len=max_len,
     )
+    if not isinstance(algorithm, str) or algorithm not in MINING_ALGORITHMS:
+        raise ValueError("algorithm must be 'apriori' or 'fpgrowth'")
     _validate_int(min_product_frequency, "min_product_frequency", 1)
 
     window_frames = split_windows(df, windows, date_column=date_column)
@@ -521,6 +532,7 @@ def mine_window_rules(
             min_confidence=min_confidence,
             min_lift=min_lift,
             max_len=max_len,
+            algorithm=algorithm,
         )
         if rules.empty:
             continue

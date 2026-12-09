@@ -27,7 +27,7 @@ Six capabilities belong to the first delivery (6-week mini project).
 
 ### Mining
 
-- [ ] **MINING-01**: Static Apriori mining
+- [x] **MINING-01**: Static Apriori mining
   - Acceptance Criteria:
     1. Builds Boolean invoice × product basket matrix with rare-product filtering
     2. Runs Apriori with configurable minimum support
@@ -88,8 +88,8 @@ None — all six requirements are active for the 6-week delivery.
 |-------------|-------|--------|
 | DATA-01 | Week 1 | ⬜ Pending |
 | DATA-02 | Week 2 | ⬜ Pending |
-| MINING-01 | Week 2 | ⬜ Pending |
-| MINING-02 | Week 3 | ⬜ Pending |
+| MINING-01 | Week 2 | ✅ Complete — P2 merged; P6 FP-Growth measured locally |
+| MINING-02 | Week 3 | 🟡 In progress — P3–P6 done; P7 cache pending |
 | REC-01 | Week 4 | ⬜ Pending |
 | EVAL-01 | Week 4 | ⬜ Pending |
 
@@ -101,4 +101,4 @@ None — all six requirements are active for the 6-week delivery.
 ---
 
 *Requirements defined: 2026-11-XX*
-*Last updated: 2026-11-XX — All six requirements active for 6-week mini project. Nothing built yet (honesty rule — only repo/environment/starter files exist).*
+*Last updated: 2026-12-09 — MINING-01 complete (P2 + P6 FP-Growth comparison); MINING-02 in progress with only the P7 cache pending.*

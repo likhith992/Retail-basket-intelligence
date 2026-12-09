@@ -1,7 +1,7 @@
 # Rule Output Schema (P1)
 
 **Owner:** Pragathi M Prabhu (4JK24CS082)
-**Status:** Proposed — P1–P2 complete; awaiting team approval before P3–P6 rely on it
+**Status:** Proposed — P1–P2 complete; P6 adds optional FP-Growth without changing this schema
 **Version:** 1.0 (2026-12-08)
 **Code:** `src/mining.py`
 **Requirement:** MINING-01 (`.planning/REQUIREMENTS.md`)
@@ -31,7 +31,7 @@ decision, not a silent edit.
 **Out of scope**
 
 - Per-window mining, lifecycle labels (P3–P5).
-- FP-Growth comparison (P6).
+- FP-Growth benchmark methodology (P6; see `docs/fp_growth_comparison.md`).
 - Cart matching, ranking and explanations (K2–K3).
 - UI layout and formatting (S3).
 
@@ -165,8 +165,8 @@ baskets, and the candidate count can exhaust 8 GB. `0.02` (~399 baskets) plus
 best thresholds; the UI exposes support/confidence and the P8 report records
 the measured result.
 
-Filtering order: `apriori(min_support)` → `association_rules(min_confidence)`
-→ post-filter `lift ≥ min_lift`.
+Filtering order: itemset miner (`apriori` or `fpgrowth`) with `min_support`
+→ `association_rules(min_confidence)` → post-filter `lift ≥ min_lift`.
 
 ---
 
@@ -293,11 +293,14 @@ requirement line together.
 | `support`, `confidence`, `lift` | same names, `float64`, full precision |
 | — | `rule_id` from `make_rule_id()` |
 
-### 10.5 FP-Growth (deferred to P6)
+### 10.5 FP-Growth (added in P6)
 
 `fpgrowth()` has the same input and output shape as `apriori()` for the
-columns used here, so P6 can swap the algorithm without changing this schema.
-It is not part of P1/P2.
+columns used here, so P6 swaps the miner without changing this schema. Use
+`mine_rules(..., algorithm="fpgrowth")` or the convenience wrapper
+`mine_rules_fpgrowth()`; `mine_window_rules(..., algorithm="fpgrowth")` does
+the same per window. Apriori remains the default. P6 measured both algorithms
+and recorded the runtime comparison in `docs/fp_growth_comparison.md`.
 
 ---
 
@@ -333,10 +336,12 @@ It is not part of P1/P2.
 - [x] mlxtend API surface studied and version caveats recorded.
 - [x] Shared helpers implemented in `src/mining.py`: `canonicalize_itemset`,
       `make_rule_id`, `empty_rules_frame`, `validate_thresholds`,
-      `rules_to_records`; `mine_rules` contract stub in place.
+      `rules_to_records`; `mine_rules` implementation in place.
 
 P2 is implemented in `mine_rules()` and covered by `tests/test_mining.py`
-(23 tests, including the fixture above). P3–P8 build on this contract.
+(23 P2 tests, including the fixture above). P6 adds optional FP-Growth tests
+in the same file and the runtime comparison in
+`docs/fp_growth_comparison.md`. P3–P8 build on this contract.
 
 ---
 
