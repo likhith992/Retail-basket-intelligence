@@ -35,10 +35,12 @@ from src.app import (
     hit_rate_chart,
     lifecycle_chart,
     lifecycle_counts,
+    load_precomputed_rules_for_ui,
     mine_rules_for_ui,
     popularity_map,
-    run_evaluation,
+    precomputed_rules_available,
     read_transaction_file,
+    run_evaluation,
     run_time_comparison,
     sales_over_time,
     sales_over_time_chart,
@@ -891,3 +893,25 @@ def test_app_evaluation_tab_after_mapping():
     assert at.session_state["eval_info"]["train_rules"] == 3
     assert {"Hit rate @ 1", "Baseline hit rate @ 1",
             "Eligible test baskets", "Leave-one-out cases"} <= {m.label for m in at.metric}
+
+
+def test_app_precomputed_store_loads_without_mining(monkeypatch, tmp_path):
+    assert precomputed_rules_available()
+    assert not precomputed_rules_available(tmp_path / "missing.json")
+
+    def fail_mining(*args, **kwargs):
+        raise AssertionError("the Time Compare UI must load the P7 cache")
+
+    monkeypatch.setattr("src.time_compare.mine_window_rules", fail_mining)
+
+    store = load_precomputed_rules_for_ui()
+    assert len(store.windows) == 12
+    assert len(store.per_window_rules) == 2_046
+    assert len(store.matched_rules) == 1_286
+    assert store.metadata["schema_version"] == 1
+    assert set(store.matched_rules["lifecycle"]) <= {
+        "stable",
+        "emerging",
+        "fading",
+        "seasonal",
+    }

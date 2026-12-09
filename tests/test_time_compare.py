@@ -5,6 +5,9 @@ These tests use synthetic transactions only, so they do not depend on the UCI
 data file. The real-data smoke run is done separately after implementation.
 """
 
+import copy
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -12,17 +15,26 @@ from src.mining import make_rule_id
 from src.time_compare import (
     DEFAULT_MIN_BASKETS,
     DEFAULT_N_WINDOWS,
+    DEFAULT_PRECOMPUTED_PATH,
     DEFAULT_STABLE_RATIO,
     DEFAULT_WINDOW_MIN_SUPPORT,
     LIFECYCLE_LABELS,
     MATCH_SUMMARY_COLUMNS,
+    PRECOMPUTED_SCHEMA_VERSION,
     WINDOW_COLUMNS,
     WINDOW_RULE_COLUMNS,
+    PrecomputedRuleStore,
     assign_windows,
+    build_precomputed_store,
     label_rule_lifecycles,
+    load_precomputed_rules,
+    load_precomputed_store,
     make_time_windows,
     match_rules_across_windows,
     mine_window_rules,
+    precompute_rules,
+    precomputed_store_available,
+    save_precomputed_store,
     split_windows,
 )
 
@@ -864,6 +876,160 @@ def test_window_mining_supports_fpgrowth():
 
     with pytest.raises(ValueError, match="algorithm"):
         mine_p4_rules(transactions, windows, algorithm="eclat")
+
+
+# ---------------------------------------------------------------------------
+# P7: precomputed JSON store
+# ---------------------------------------------------------------------------
+
+P7_PARAMS = {
+    "min_support": 0.5,
+    "min_confidence": 0.5,
+    "min_lift": 1.0,
+    "max_len": 3,
+    "min_product_frequency": 1,
+}
+
+
+def make_p7_store() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, object]]:
+    """Build a small P7 store from the P4 fixture."""
+    transactions, windows = make_p4_rules()
+    store = build_precomputed_store(
+        transactions,
+        windows,
+        **P7_PARAMS,
+        source="P4 fixture",
+        generated_at="2026-12-09T00:00:00Z",
+    )
+    return transactions, windows, store
+
+
+def test_precomputed_store_round_trip(tmp_path):
+    transactions, windows, store = make_p7_store()
+    path = tmp_path / "nested" / "precomputed_rules.json"
+
+    saved = save_precomputed_store(store, path)
+    assert saved == path
+    assert path.is_file()
+    assert precomputed_store_available(path)
+    assert not precomputed_store_available(tmp_path / "missing.json")
+
+    loaded = load_precomputed_store(path)
+    assert isinstance(loaded, PrecomputedRuleStore)
+
+    pd.testing.assert_frame_equal(loaded.windows, windows)
+    expected_rules = mine_p4_rules(transactions, windows)
+    pd.testing.assert_frame_equal(loaded.per_window_rules, expected_rules)
+
+    expected_matched = label_rule_lifecycles(
+        match_rules_across_windows(expected_rules, windows),
+        windows,
+    )
+    pd.testing.assert_frame_equal(loaded.matched_rules, expected_matched)
+    pd.testing.assert_frame_equal(
+        load_precomputed_rules(path),
+        expected_matched,
+    )
+
+    assert loaded.metadata["schema_version"] == PRECOMPUTED_SCHEMA_VERSION
+    assert loaded.metadata["generated_at"] == "2026-12-09T00:00:00Z"
+    assert loaded.metadata["source"] == "P4 fixture"
+    assert loaded.metadata["algorithm"] == "apriori"
+    assert loaded.metadata["parameters"] == {
+        **P7_PARAMS,
+        "algorithm": "apriori",
+        "stable_ratio": DEFAULT_STABLE_RATIO,
+        "date_column": "InvoiceDate",
+    }
+    assert loaded.metadata["counts"]["rule_window_rows"] == len(expected_rules)
+    assert loaded.metadata["counts"]["unique_rules"] == len(expected_matched)
+    assert loaded.metadata["counts"]["lifecycle"] == {
+        label: int((expected_matched["lifecycle"] == label).sum())
+        for label in LIFECYCLE_LABELS
+    }
+    assert "NaN" not in path.read_text(encoding="utf-8")
+
+
+def test_precompute_rules_convenience_writes_and_reloads(tmp_path):
+    transactions, windows = make_p4_rules()
+    path = tmp_path / "precomputed_rules.json"
+
+    loaded = precompute_rules(
+        transactions,
+        windows,
+        path=path,
+        **P7_PARAMS,
+        source="P4 fixture",
+        generated_at="2026-12-09T00:00:00Z",
+    )
+
+    assert isinstance(loaded, PrecomputedRuleStore)
+    assert path.is_file()
+    assert not loaded.per_window_rules.empty
+    assert not loaded.matched_rules.empty
+    assert list(loaded.matched_rules.columns)[-1] == "lifecycle"
+
+
+def test_loading_precomputed_store_does_not_mine(monkeypatch, tmp_path):
+    _, _, store = make_p7_store()
+    path = save_precomputed_store(store, tmp_path / "precomputed_rules.json")
+
+    def fail_mining(*args, **kwargs):
+        raise AssertionError("load_precomputed_store must not mine")
+
+    monkeypatch.setattr("src.time_compare.mine_window_rules", fail_mining)
+
+    loaded = load_precomputed_store(path)
+    assert len(loaded.matched_rules) > 0
+    assert set(loaded.metadata["parameters"]) >= {"min_support", "algorithm"}
+
+
+def test_missing_precomputed_store_raises(tmp_path):
+    with pytest.raises(FileNotFoundError, match="not found"):
+        load_precomputed_store(tmp_path / "missing.json")
+
+
+def test_invalid_precomputed_json_raises(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="valid JSON"):
+        load_precomputed_store(path)
+
+
+def test_unsupported_precomputed_schema_version_raises(tmp_path):
+    _, _, store = make_p7_store()
+    bad = copy.deepcopy(store)
+    bad["schema_version"] = PRECOMPUTED_SCHEMA_VERSION + 1
+    path = save_precomputed_store(bad, tmp_path / "rules.json")
+
+    with pytest.raises(ValueError, match="schema_version"):
+        load_precomputed_store(path)
+
+
+def test_precomputed_store_requires_top_level_keys(tmp_path):
+    _, _, store = make_p7_store()
+    bad = copy.deepcopy(store)
+    del bad["windows"]
+    path = save_precomputed_store(bad, tmp_path / "rules.json")
+
+    with pytest.raises(ValueError, match="windows"):
+        load_precomputed_store(path)
+
+
+def test_precomputed_store_rejects_unknown_lifecycle(tmp_path):
+    _, _, store = make_p7_store()
+    bad = copy.deepcopy(store)
+    bad["matched_rules"][0]["lifecycle"] = "unknown"
+    path = save_precomputed_store(bad, tmp_path / "rules.json")
+
+    with pytest.raises(ValueError, match="lifecycle"):
+        load_precomputed_store(path)
+
+
+def test_default_precomputed_path_is_repo_data_file():
+    assert Path(DEFAULT_PRECOMPUTED_PATH).name == "precomputed_rules.json"
+    assert Path(DEFAULT_PRECOMPUTED_PATH).parent.name == "data"
 
 
 if __name__ == "__main__":
