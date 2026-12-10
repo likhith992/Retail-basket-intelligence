@@ -39,7 +39,7 @@
 | P5 | ✅ Complete | Lifecycle labels (stable/emerging/fading/seasonal) in `src/time_compare.py` + 8 tests — merged to main (PR #18) |
 | P6 | ✅ Complete | Optional FP-Growth in `mine_rules(..., algorithm="fpgrowth")`, `mine_rules_fpgrowth()` and `mine_window_rules(..., algorithm="fpgrowth")` + 11 tests + `docs/fp_growth_comparison.md` — merged via PR #19 |
 | P7 | ✅ Complete — merged via PR #31 | `data/precomputed_rules.json` + `build_precomputed_store()` / `load_precomputed_store()` + app cached loader + `docs/precomputed_store.md`; 9 P7 tests; 2,046 rule-window rows / 1,286 unique rules; merged via PR #31 |
-| P8 | ⬜ Pending | Depends on P7 (complete) |
+| P8 | ✅ Complete | Time-window comparison report `docs/time_window_report.md` + `tests/test_rule_labels.py` (17 tests); distribution stable 5 / emerging 89 / fading 57 / seasonal 1,135 over 12 windows; labels verified against window presence |
 
 ### Khushi (K1–K8)
 | Code | Status | Notes |
