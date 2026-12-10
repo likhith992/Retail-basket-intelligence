@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-10  
 **Current phase:** Week 5 — Integration & Performance
-**Overall status:** 🟢 In progress — L1–L8, P1–P8, K1–K8, S1–S8 complete/merged (through PR #38); S9 implemented on `feat/sba` (PR pending); S10 pending
+**Overall status:** 🟢 In progress — L1–L8, P1–P8, K1–K8, S1–S9 complete/merged (through PR #39); S10 implemented on `feat/sba` (PR pending) — final task
 
 ## Phase Progress
 
@@ -13,7 +13,7 @@
 | Time-Aware Comparison | Week 3 | ✅ Complete | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20); P7 — Precomputed JSON store + cached app loader (merged, PR #31) |
 | Recommender & Evaluation | Week 4 | ✅ Complete | K1–K8 merged (contract, matching, ranking/explanations, fallback, time-split holdout, hit-rate @ K, baseline comparison PR #32, fixture tests PR #34); S5 merged via PR #25; S6 Evaluation tab merged via PR #35 |
 | Integration & Performance | Week 5 | 🟡 In progress | S7 merged via PR #37; S8 dashboard polish + session-state hardening on `feat/sba` (PR pending) |
-| Testing, Report, Demo | Week 6 | 🟡 In progress | S9 — report + slides + rehearsed demo on `feat/sba` (PR pending); S10 honesty pass next |
+| Testing, Report, Demo | Week 6 | ✅ Complete (PR pending) | S9 merged via PR #39; S10 honesty audit applied to report/slides/demo script on `feat/sba` (PR pending) |
 
 ## Task Completion (by member)
 
@@ -64,13 +64,13 @@
 | S6 | ✅ Complete | Evaluation tab: time-split hit-rate @ K chart vs most-popular baseline (Khushi's `build_holdout`/`evaluate`), params + periods + runtime caption — `src/app.py`, `tests/test_app.py` (5 new tests). Measured on bundled UCI at defaults: 3.1% vs 1.7% baseline (see Honesty section) |
 | S7 | ✅ Complete — merged via PR #37 | All tabs connected on one shared cleaned dataset (`main()` sync via `src/utils.py` fingerprint; new data invalidates downstream rules/time/recommend/eval results); caching on label map, popularity, Explore aggregates, `evaluate()` plus existing load/clean/basket/mine/windows/holdout caches; sidebar **Mine** lazy trigger (+ per-tab run buttons) — nothing mines on load/mapping; Time Compare wired to P7 precomputed store with provenance (`tc_use_precomputed`); S7 AppTests in `tests/test_app.py` + `tests/test_utils.py`. Verified on bundled UCI: 524,878 cleaned rows, sidebar Mine reproduces P2's 62 rules, reruns preserve results |
 | S8 | ✅ Complete — merged via PR #38 | Dashboard polish: consistent `plotly_white` chart theme; pipeline-status footer + sidebar About/how-to-use panel; sidebar Mine section renders after the cleaning sync with status captions below its handler (no one-run-stale state); cart selections pruned to the current dataset on data change (`prune_session_cart`); cleaning/mining/recommend failures surfaced in-UI instead of crashing; CSV downloads added to Time Compare, Recommend and Evaluation tabs (Rules already had one). S8 AppTests + utils tests in `tests/test_app.py`/`tests/test_utils.py`; re-verified on bundled UCI after the polish (524,878 cleaned rows, sidebar Mine = 62 rules, reruns preserve results) |
-| S9 | ✅ Complete — `feat/sba` (PR pending) | Written report `docs/report.md` (all measured UCI numbers, traceability, limitations); 12-slide deck `docs/slides.pptx` generated reproducibly by `docs/build_slides.py` (python-pptx added to requirements) with speaker notes/demo timings; live demo rehearsed end-to-end via AppTest on bundled UCI plus synthetic fallback `docs/demo_sample.csv` and script `docs/demo_rehearsal.md`. Honesty rule applied throughout (recorded vs live vs synthetic clearly labelled); formal S10 pass remains next |
-| S10 | ⬜ Pending | |
+| S9 | ✅ Complete — merged via PR #39 | Written report `docs/report.md` (all measured UCI numbers, traceability, limitations); 12-slide deck `docs/slides.pptx` generated reproducibly by `docs/build_slides.py` (python-pptx added to requirements) with speaker notes/demo timings; live demo rehearsed end-to-end via AppTest on bundled UCI plus synthetic fallback `docs/demo_sample.csv` and script `docs/demo_rehearsal.md`. Honesty rule applied throughout (recorded vs live vs synthetic clearly labelled); formal S10 pass remains next |
+| S10 | ✅ Complete — `feat/sba` (PR pending) | Honesty audit of report + slides + demo script: corrected stable-vs-every-window conflation (5 labelled stable ≥9/12; only 3 in all 12), “~158,600 unique rules” (not rule rows), qualified “any retailer's file” claims to verified UCI + synthetic alias fixtures; explicit NOT-built/future-scope labelling (personalisation, forecasting, real-time mining, significance screening); evidence register added (report Appendix D + demo-script honesty register) classifying every number as live/recorded/snapshot/synthetic. Slides regenerated; grep-verified no unproduced claims remain |
 
 ## Active PRs
 
 - None open (PR #31 P7, PR #33 L8, PR #35 S6, PR #36 P8 all merged)
-- S9 on `feat/sba` — PR pending creation/review (S7 merged as PR #37, S8 as PR #38)
+- S10 on `feat/sba` — PR pending creation/review (S7 #37, S8 #38, S9 #39 merged)
 
 ## Merged PRs
 
@@ -162,7 +162,8 @@
   lift 18.39, cart POST → popularity fallback, status footer correct);
   synthetic `docs/demo_sample.csv` fallback also verified (rules A↔B/C→A,
   cart A→B, eval hit @ 1 75% vs 75% baseline on the toy fixture)
-- Task codes reflect actual state: L1–L8, P1–P8, K1–K8 and S1–S8 complete/merged; S9 complete on `feat/sba` (PR pending); S10 pending
+- S10 audit corrections verified against sources (P7 store stable appearances [12,12,12,9,9]; P4 ~158,600 unique rules; recorded S6 evaluation; P6 FP-Growth timings): report, regenerated slides and demo script now state only sourced claims, with not-built scope explicitly marked and an evidence register (Appendix D). App/utils tests still pass (80)
+- Task codes reflect actual state: L1–L8, P1–P8, K1–K8 and S1–S9 complete/merged; S10 complete on `feat/sba` (PR pending) — all tasks complete once merged
 - No illustrative results presented as real
 
 ---

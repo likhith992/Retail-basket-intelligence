@@ -193,9 +193,9 @@ _bullets(s, [
 # 3 — Six capabilities
 # ---------------------------------------------------------------------------
 s = new_slide("What we built: six capabilities, one pipeline",
-              "1:00 — Map each box to a requirement ID. Everything shipped in v1; out-of-scope items (personalisation, forecasting, real-time) are future work, stated openly.")
+              "1:00 — Map each box to a requirement ID. Everything shipped in v1; out-of-scope items (personalisation, forecasting, real-time mining, significance screening) are NOT built — future scope only, never demoed (S10 honesty pass). DATA-01 'generic mapping' was verified on UCI headers + synthetic alias fixtures, not on arbitrary retailer files.")
 caps = [
-    ("DATA-01", "Generic column mapping\nany retail CSV/Excel"),
+    ("DATA-01", "Generic column mapping\nretail CSV/Excel → standard fields"),
     ("DATA-02", "Cleaning pipeline\nwith before/after counts"),
     ("MINING-01", "Static Apriori rules\nsupport · confidence · lift"),
     ("MINING-02", "Time-aware labels\nstable/emerging/fading/seasonal"),
@@ -289,8 +289,8 @@ stat_card(s, 6.9, 5.2, "0.027", "support of the top rule ≈540 baskets")
 # ---------------------------------------------------------------------------
 # 7 — Time-aware
 # ---------------------------------------------------------------------------
-s = new_slide("Time-aware: only 5 of 1,286 rules survive every window",
-              "5:00 live: Time Compare → tick precomputed store → Run (instant). Say clearly: this is the labelled P7 snapshot of bundled UCI, loaded from JSON — not mined from an upload. Definitions: stable = ≥75% of windows incl. both ends; emerging/fading by endpoints; seasonal = residual.")
+s = new_slide("Time-aware: only 5 of 1,286 rules are labelled stable",
+              "5:00 live: Time Compare → tick precomputed store → Run (instant). Say clearly: this is the labelled P7 snapshot of bundled UCI, loaded from JSON — not mined from an upload. Definitions: stable = at least 9 of 12 windows incl. both ends (S10 audit: only 3 of the 5 stable rules appear in ALL 12 windows; 2 appear in 9 — do not say '5 in every window'); emerging/fading by endpoints; seasonal = residual.")
 labels = [("Stable", 5, TEAL), ("Emerging", 89, RGBColor(0x2E, 0x86, 0xAB)),
           ("Fading", 57, ORANGE), ("Seasonal", 1135, GREY)]
 for i, (name, count, color) in enumerate(labels):
@@ -304,6 +304,8 @@ _bullets(s, [
     "Rules matched across windows by antecedent+consequent; undersized windows excluded",
     ("Headline: most co-purchase patterns are NOT year-round habits — "
      "yearly-average rules mislead assortment decisions", 1),
+    ("Precision (S10): of the 5 stable rules, just 3 appear in all 12 windows — "
+     "the other 2 appear in 9", 1),
 ], 0.6, 5.55, 12.1, 1.5, size=18, gap=8)
 
 # ---------------------------------------------------------------------------
@@ -386,8 +388,9 @@ _bullets(s, [
     "Association ≠ causation — lift suggests bundles; margin/stock/experiments decide",
     "“Seasonal” is a residual label; quantity outliers skew unit rankings",
     "Full evaluation is slow (≈609 s recorded); snapshot store must be regenerated when data/thresholds change",
-    ("Future: customer-level personalisation, significance screening, "
-     "seasonality modelling, incremental mining", 1),
+    ("NOT built in v1 (future scope — not demoed, not claimed): customer "
+     "personalisation · forecasting · real-time mining · significance screening", 1),
+    ("Future: seasonality modelling, incremental mining, faster evaluation", 1),
 ], 0.6, 1.5, 7.3, 3.6, size=19, gap=12)
 box = _rect(s, 8.3, 1.5, 4.4, 3.5, NAVY, MSO_SHAPE.ROUNDED_RECTANGLE)
 _text(s, 8.6, 1.75, 3.8, 3.1,

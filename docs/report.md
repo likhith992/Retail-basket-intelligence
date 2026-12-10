@@ -17,7 +17,7 @@
 
 ## Abstract
 
-Retailers record every transaction but rarely turn those records into decisions about what to sell together. This project builds a Streamlit web application that turns raw retail invoices into clear, trustworthy decisions: it cleans any retail CSV/Excel file through a generic column-mapping step, discovers products that customers buy together with Apriori association-rule mining (support, confidence and lift), tracks whether those patterns are **stable, emerging, fading or seasonal** across equal-length time windows, recommends products for a customer's cart **with a plain-language explanation built from real rule metrics**, and validates the recommendations with a **chronological (time-split) hit-rate evaluation** against a most-popular-products baseline.
+Retailers record every transaction but rarely turn those records into decisions about what to sell together. This project builds a Streamlit web application that turns raw retail invoices into clear, trustworthy decisions: it cleans a retail CSV/Excel file through a generic column-mapping step (demonstrated on the UCI headers and on synthetic alias-header fixtures such as `SKU`/`Qty`/`Date`), discovers products that customers buy together with Apriori association-rule mining (support, confidence and lift), tracks whether those patterns are **stable, emerging, fading or seasonal** across equal-length time windows, recommends products for a customer's cart **with a plain-language explanation built from real rule metrics**, and validates the recommendations with a **chronological (time-split) hit-rate evaluation** against a most-popular-products baseline.
 
 The system is demonstrated on the UCI Online Retail dataset (541,909 transactions, Dec 2010 – Dec 2011), where the full pipeline cleans 524,878 valid rows, mines 62 static rules at the default thresholds, labels 1,286 time-aware rules across 12 windows (5 stable, 89 emerging, 57 fading, 1,135 seasonal), and scores a measured hit rate @ 5 of 3.1% for rule-based recommendations versus 1.7% for the popularity baseline. Every number in this report was produced by running the system on the bundled dataset, except where a synthetic test fixture is explicitly identified as such (the team's honesty rule: nothing illustrative is presented as measured).
 
@@ -43,6 +43,7 @@ The system is demonstrated on the UCI Online Retail dataset (541,909 transaction
 - [Appendix A: How to Run](#appendix-a-how-to-run)
 - [Appendix B: Live Demo Guide](#appendix-b-live-demo-guide)
 - [Appendix C: Team Task Traceability](#appendix-c-team-task-traceability)
+- [Appendix D: Honesty and Evidence Register (S10)](#appendix-d-honesty-and-evidence-register-s10)
 - [References](#references)
 
 ---
@@ -92,7 +93,7 @@ Retail Basket Intelligence addresses all four questions in one dashboard:
 
 ### 2.2 Out of scope (deliberate)
 
-Customer-level personalisation (v1 is basket-level), demand forecasting, stock-out/expiry risk, a chatbot interface, multi-store redistribution, and real-time incremental learning (mining is batch, re-run on demand). These are recorded as future scope, not quietly dropped.
+Customer-level personalisation (v1 is basket-level), demand forecasting, stock-out/expiry risk, a chatbot interface, multi-store redistribution, and real-time incremental learning (mining is batch, re-run on demand). **None of these is implemented in v1, and none is demoed or claimed anywhere in the system, slides or demo script (S10 honesty pass)** — they are recorded as future scope, not quietly dropped.
 
 ### 2.3 Constraints
 
@@ -116,7 +117,7 @@ The demonstration dataset is the **UCI Online Retail** dataset (Dataset 352, DOI
 | `UnitPrice` | Price per unit | Revenue aggregates |
 | `CustomerID`, `Country` | Optional fields | Carried through mapping |
 
-Because the mapping step is generic, the same pipeline runs on any retailer's file with the required fields; UCI is the demonstration, not a hard-coded assumption. Uploaded headers such as `SKU`, `Qty`, `Date`, `Price` are auto-suggested via case/punctuation-insensitive aliases and can be corrected before anything is mined.
+Because the mapping step is generic, the same pipeline is designed to run on any retailer's file that provides the required fields — verified here on the UCI headers and on synthetic alias-header fixtures (a retailer's untested format would first go through the same mapping screen). UCI is the demonstration dataset, not a hard-coded assumption. Uploaded headers such as `SKU`, `Qty`, `Date`, `Price` are auto-suggested via case/punctuation-insensitive aliases and can be corrected before anything is mined.
 
 ### 3.2 Cleaning pipeline and measured effect
 
@@ -209,9 +210,9 @@ Apriori therefore remains the default; FP-Growth is selectable in the Evaluation
 Static rules age: a pattern mined over a whole year may be a Christmas spike rather than a habit. The time-aware stage (Pragathi, MINING-02) therefore:
 
 1. Splits the cleaned date range into **equal-length windows** (default 12) and flags windows below a minimum basket count (default 50) as undersized and excluded.
-2. Mines each included window separately at a window-appropriate support (default 0.025 — the static 0.02 produces ~158,600 rule rows on UCI because windows have far fewer baskets; the higher default is deliberate and documented).
+2. Mines each included window separately at a window-appropriate support (default 0.025 — reusing the static 0.02 threshold per window produced ~158,600 *unique* rules across windows in the P4 measurement, because windows have far fewer baskets; the higher default is deliberate and documented).
 3. **Matches** rules across windows by antecedent+consequent identity.
-4. **Labels lifecycles**: *stable* (present in ≥75% of included windows including both endpoints), *emerging* (absent first, present last), *fading* (present first, absent last), *seasonal* (everything else — the residual, irregular category, a definition the team states explicitly rather than dressing up).
+4. **Labels lifecycles**: *stable* (present in at least ⌈75%⌉ of included windows — ≥9 of 12 at the default — including both endpoints), *emerging* (absent first, present last), *fading* (present first, absent last), *seasonal* (everything else — the residual, irregular category, a definition the team states explicitly rather than dressing up). Note “stable” does **not** mean present in every window: at defaults, 2 of the 5 stable rules appear in 9 windows, not 12.
 
 Measured on UCI (P4/P5, reproduced identically by the UI at defaults):
 
@@ -225,7 +226,7 @@ Measured on UCI (P4/P5, reproduced identically by the UI at defaults):
 | Fading | 57 |
 | Seasonal | 1,135 |
 
-Only 5 of 1,286 rules are present in every window (the Regency teacup rules among them) — the headline finding is that **most co-purchase patterns are not year-round habits**, which is precisely why time-awareness matters. The full distribution and definitions are in `docs/time_window_report.md` (P8). For instant display, the P7 store persists this exact result (generated 2026-12-09 from the bundled UCI cleaning, parameters recorded inside the file); the Time Compare tab labels it as a snapshot and warns if the user's current thresholds differ from the store's parameters (`docs/precomputed_store.md`).
+Only 5 of 1,286 rules earn the *stable* label — present in at least 9 of the 12 windows (≥75%) including both endpoints; of those 5, three appear in all 12 windows and two (the `22726`/`22727` candle pair) in 9. The headline finding is that **most co-purchase patterns are not year-round habits**, which is precisely why time-awareness matters. (An earlier draft of this report conflated “labelled stable” with “present in every window”; the S10 audit corrected it against the P7 store.) The full distribution and definitions are in `docs/time_window_report.md` (P8). For instant display, the P7 store persists this exact result (generated 2026-12-09 from the bundled UCI cleaning, parameters recorded inside the file); the Time Compare tab labels it as a snapshot and warns if the user's current thresholds differ from the store's parameters (`docs/precomputed_store.md`).
 
 ---
 
@@ -311,7 +312,7 @@ Validation beyond unit fixtures: every stage was also measured on the full UCI f
 | Question | Answer produced by the system (bundled UCI) |
 |---|---|
 | What sells together? | 62 rules at defaults; strongest: Regency teacup family, lift up to 18.39 |
-| Which patterns endure? | Only 5 of 1,286 time-tracked rules are stable across all 12 windows |
+| Which patterns endure? | Only 5 of 1,286 rules are labelled stable (≥9 of 12 windows incl. endpoints); just 3 appear in all 12 |
 | What is emerging/fading? | 89 emerging, 57 fading — assortment attention should follow drift, not the yearly average |
 | What do I suggest for this cart? | Ranked, explained suggestions (e.g. `22698 → 22697, 22699`, lift 18.39), with honest popularity fallback |
 | Do suggestions beat popularity? | Yes on this split: hit rate @ 5 3.1% vs 1.7% baseline on identical leave-one-out cases |
@@ -362,6 +363,25 @@ A minute-by-minute script with expected on-screen values, timings, and fallbacks
 | Pragathi M Prabhu (4JK24CS082) | P1–P8 | Rule schema, static Apriori, time windows/matching/lifecycle labels, FP-Growth comparison, P7 precomputed store, P8 time-window report |
 | Khushi K Kantaria (4JK24CS056) | K1–K8 | Recommender contract + matching/ranking/explanations/fallback, time-split holdout, hit rate @ K, baseline comparison, fixture tests |
 | S B Adhya (4JK24CS103) | S1–S10 | Streamlit scaffold and all five tabs (S1–S6), full integration/caching/lazy Mine (S7), dashboard polish (S8), this report, slides and demo rehearsal (S9), honesty-rule pass (S10) |
+
+## Appendix D: Honesty and Evidence Register (S10)
+
+The S10 pass audited every number and capability claim in this report, the slide deck and the demo script against its source. Each material claim falls in exactly one evidence class:
+
+| Evidence class | Meaning | Claims in this report/slides/demo |
+|---|---|---|
+| **Live / reproduced (Dec 2026)** | Produced by running the current code on the bundled UCI file during S7–S9 verification | Cleaning 541,909 → 524,878 and per-step removals; matrix 19,944 × 3,476; 62 static rules, top rule lift 18.39; cart `22698` → `22697, 22699`; cart `POST` fallback order; precomputed counts 1,286 (5/89/57/1,135); test totals (431 collected) |
+| **Recorded earlier measurement** | Measured once by the owning task, not re-run for the demo; always attributed with its runtime where relevant | Evaluation: hit rate @ 5 = 3.1% vs 1.7%, 6,953 vs 3,834 hits on 224,057 cases, ≈609 s (S6); FP-Growth vs Apriori runtimes and identical outputs (P6); window basket range 1,122–3,017 and “~158,600 unique rules at static 0.02” (P3/P4) |
+| **P7 snapshot** | Precomputed once (2026-12-09) from the bundled UCI cleaning at recorded parameters; loaded, not mined, in the demo | Time Compare precomputed option: 12 windows, 2,046 rule-window rows, lifecycle counts. Labelled as a snapshot in the UI, slides and demo script |
+| **Synthetic fixture (labelled)** | Hand-built small data used only in unit/AppTests and one clearly-labelled fallback demo path | Tea → Biscuits exact-metric fixture; `docs/demo_sample.csv` (10 rows: rules A↔B/C→A, cart A→B, eval 75%/75% hit @ 1). Never presented as UCI results |
+
+Corrections made by this audit (S10):
+
+- “Stable” ≠ “in every window”: 5 rules are *labelled* stable (≥9/12 windows incl. endpoints); only **3 appear in all 12** (`22699→22697`, `22697→22699`, `22386→85099B`), the other 2 stable rules appear in 9. Earlier wording implying 5-in-every-window was corrected in the report, slides and demo script.
+- “~158,600” at the static threshold is a count of **unique** rules (P4), not rule-window rows.
+- “Any retailer's file” claims are qualified to *designed for files providing the required fields, verified on UCI headers and synthetic alias fixtures*.
+
+**Not built — do not claim (future scope only):** customer-level personalisation, demand forecasting, stock-out/expiry prediction, chatbot interface, multi-store redistribution, real-time/incremental mining, statistical-significance screening of rules, and any live re-run of the full-UCI evaluation during the presentation. The demo shows only working features; unfinished-scope items are described as “future work”, never demonstrated.
 
 ## References
 
