@@ -1,13 +1,20 @@
 """
-Streamlit Interface — App Scaffold (S1)
-=========================================
+Streamlit Interface — Fully Wired Dashboard (S1–S7)
+=====================================================
 Basic Streamlit layout, file uploader shell, column-mapping controls and
 sidebar mining thresholds (S1). The Explore tab (S2) renders charts from
 cleaned data, the Rules tab (S3) mines/displays association rules, the
 Time Compare tab (S4) labels rule lifecycles across time windows, the
 Recommend tab (S5) suggests products for a cart and the Evaluation tab
-(S6) reports hit-rate @ K vs the popularity baseline; final wiring and
-caching polish land in S7.
+(S6) reports hit-rate @ K vs the popularity baseline.
+
+S7 integration: ``main()`` cleans the mapped data once (cached) and shares
+it with every tab via session state; changing the mapped data invalidates
+all downstream results (see ``src/utils.py``). Heavy work is lazy — nothing
+mines on load or on mapping; the sidebar **Mine** button and each tab's own
+run button trigger it, and every expensive step is ``@st.cache_data``-cached.
+The Time Compare tab can also load Pragathi's P7 precomputed UCI store
+instead of mining live.
 
 Owned by: S B Adhya (4JK24CS103) — Interface & Documentation
 
@@ -63,6 +70,11 @@ from src.time_compare import (
     DEFAULT_PRECOMPUTED_PATH,
     PrecomputedRuleStore,
     load_precomputed_store,
+)
+from src.utils import (
+    clear_downstream_state,
+    params_changed,
+    sync_cleaned_state,
 )
 
 #: Bundled demonstration dataset (UCI Online Retail), if present locally.
@@ -307,6 +319,23 @@ def date_bounds(df: pd.DataFrame) -> tuple[str, str]:
     return dates.min().strftime("%Y-%m-%d"), dates.max().strftime("%Y-%m-%d")
 
 
+# Cached Explore aggregates (S7): the groupbys below otherwise recompute on
+# every Streamlit rerun (slider moves, button clicks in any tab).
+@st.cache_data(show_spinner=False)
+def _top_products_cached(df: pd.DataFrame, n: int = 15) -> pd.DataFrame:
+    return top_products(df, n)
+
+
+@st.cache_data(show_spinner=False)
+def _basket_sizes_cached(df: pd.DataFrame) -> pd.Series:
+    return basket_sizes(df)
+
+
+@st.cache_data(show_spinner=False)
+def _sales_over_time_cached(df: pd.DataFrame) -> pd.DataFrame:
+    return sales_over_time(df)
+
+
 # ---------------------------------------------------------------------------
 # Explore-tab charts (S2) — Plotly figures from the aggregates above
 # ---------------------------------------------------------------------------
@@ -483,6 +512,12 @@ def _build_holdout_cached(
     )
 
 
+@st.cache_data(show_spinner=False)
+def _evaluate_cached(holdout, k: int):
+    """Hit-rate @ K + baseline for a holdout (cached — leave-one-out is slow)."""
+    return evaluate(holdout, k=int(k))
+
+
 # ---------------------------------------------------------------------------
 # Rules-tab helpers (S3) — pure logic, no Streamlit rendering
 # ---------------------------------------------------------------------------
@@ -516,6 +551,12 @@ def build_label_map(df: pd.DataFrame) -> dict[str, str]:
         for code, desc in zip(firsts["StockCode"], firsts["Description"]):
             labels.setdefault(str(code), str(desc))
     return labels
+
+
+@st.cache_data(show_spinner=False)
+def _label_map_cached(df: pd.DataFrame) -> dict[str, str]:
+    """StockCode→Description map (cached — rebuilt on every rerun otherwise)."""
+    return build_label_map(df)
 
 
 def _format_itemset(items: Iterable[Any], labels: dict[str, str]) -> str:
@@ -696,6 +737,44 @@ def run_time_comparison(
     return windows, labeled, info
 
 
+def load_precomputed_time_comparison(
+    path: Any = DEFAULT_PRECOMPUTED_PATH,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    """
+    Load the P7 precomputed UCI store for the Time Compare tab (S7 wiring).
+
+    Returns ``(windows, labeled_rules, info)`` in exactly the shape
+    :func:`run_time_comparison` produces, so the tab renders both paths
+    identically; ``info["source"] == "precomputed"`` plus the store's
+    provenance (source, generated_at, parameters) lets the tab label the
+    snapshot honestly and run its staleness check against the store's own
+    parameters. Loading never mines — the cached loader only reads JSON.
+    """
+    started = time.perf_counter()
+    store = load_precomputed_rules_for_ui(path)
+    params = dict(store.metadata.get("parameters") or {})
+    windows = store.windows
+    labeled = store.matched_rules
+    info = {
+        "n_windows": int(len(windows)),
+        "min_baskets": int(windows["basket_count"].min()) if len(windows) else 0,
+        "min_support": float(params.get("min_support", DEFAULT_WINDOW_MIN_SUPPORT)),
+        "min_confidence": float(params.get("min_confidence", DEFAULT_MIN_CONFIDENCE)),
+        "min_lift": float(params.get("min_lift", DEFAULT_MIN_LIFT)),
+        "max_len": params.get("max_len", DEFAULT_MAX_LEN),
+        "min_product_frequency": int(params.get("min_product_frequency", 5)),
+        "included_windows": int(windows["included"].sum()) if len(windows) else 0,
+        "total_windows": int(len(windows)),
+        "per_window_rules": int(len(store.per_window_rules)),
+        "runtime_s": round(time.perf_counter() - started, 3),
+        "source": "precomputed",
+        "store_source": store.metadata.get("source"),
+        "generated_at": store.metadata.get("generated_at"),
+        "algorithm": store.metadata.get("algorithm") or params.get("algorithm"),
+    }
+    return windows, labeled, info
+
+
 def lifecycle_counts(labeled: pd.DataFrame) -> dict[str, int]:
     """Rule counts per lifecycle label, zero-filled in display order."""
     if labeled.empty or "lifecycle" not in labeled.columns:
@@ -777,6 +856,12 @@ def popularity_map(df: pd.DataFrame) -> dict[str, float]:
     return {str(code): float(count) for code, count in counts.items()}
 
 
+@st.cache_data(show_spinner=False)
+def _popularity_cached(df: pd.DataFrame) -> dict[str, float]:
+    """Basket-count popularity (cached — the Recommend tab needs it every rerun)."""
+    return popularity_map(df)
+
+
 def build_recommendations(
     cleaned_df: pd.DataFrame,
     rules_df: Optional[pd.DataFrame],
@@ -794,7 +879,7 @@ def build_recommendations(
     """
     records = rules_to_records(rules_df) if rules_df is not None else []
     cart = [str(item) for item in cart_items]
-    return recommend(cart, records, k=int(k), popularity=popularity_map(cleaned_df))
+    return recommend(cart, records, k=int(k), popularity=_popularity_cached(cleaned_df))
 
 
 def format_suggestions_for_display(
@@ -889,7 +974,7 @@ def run_evaluation(
         int(min_product_frequency),
         str(algorithm),
     )
-    result = evaluate(holdout, k=int(k))
+    result = _evaluate_cached(holdout, int(k))
     counts = evaluation_counts(result)
     info = {
         "train_fraction": float(train_fraction),
@@ -955,6 +1040,54 @@ def format_evaluation_details_for_display(
         },
         columns=list(DISPLAY_EVAL_DETAILS_COLUMNS),
     )
+
+
+# ---------------------------------------------------------------------------
+# Shared session data (S7) — one cleaned dataset feeds every tab
+# ---------------------------------------------------------------------------
+
+def get_cleaned_df() -> Optional[pd.DataFrame]:
+    """
+    The shared cleaned dataset for all tabs, or ``None`` before mapping.
+
+    ``main()`` normally populates it (via :func:`sync_cleaned_state`) right
+    after the column mapping is applied; the fallback here cleans the mapped
+    frame on first use so a tab rendered without that sync still works.
+    """
+    cleaned_df = st.session_state.get("cleaned_df")
+    if cleaned_df is not None:
+        return cleaned_df
+    mapped_df = st.session_state.get("mapped_df")
+    if mapped_df is None:
+        return None
+    cleaned_df, report = _clean_cached(mapped_df)
+    sync_cleaned_state(st.session_state, mapped_df, cleaned_df, report)
+    return cleaned_df
+
+
+def run_static_mining(
+    cleaned_df: pd.DataFrame,
+    thresholds: dict[str, Any],
+    min_product_frequency: int,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """
+    Mine static rules and store them for the Rules/Recommend tabs (S7).
+
+    Single entry point behind both the sidebar **Mine** button and the
+    Rules tab's **Mine rules** button, so both paths share one cached
+    pipeline and one session slot (``rules_df``/``rules_info``).
+    """
+    rules, info = mine_rules_for_ui(
+        cleaned_df,
+        min_support=thresholds["min_support"],
+        min_confidence=thresholds["min_confidence"],
+        min_lift=thresholds["min_lift"],
+        max_len=thresholds["max_len"],
+        min_product_frequency=int(min_product_frequency),
+    )
+    st.session_state["rules_df"] = rules
+    st.session_state["rules_info"] = info
+    return rules, info
 
 
 # ---------------------------------------------------------------------------
@@ -1041,6 +1174,59 @@ def render_sidebar_thresholds() -> dict[str, Any]:
     return thresholds
 
 
+def render_sidebar_mine() -> None:
+    """
+    Sidebar status + **Mine** button (S7 lazy-load trigger, UI contract).
+
+    Nothing mines on load or on mapping — clicking Mine (or **Mine rules**
+    in the Rules tab) runs the cached static pipeline once and shares the
+    result with the Rules and Recommend tabs. The caption shows whether
+    data/rules are ready so the lazy state is visible, not a silent no-op.
+    """
+    st.sidebar.header("Mine")
+    cleaned_df = st.session_state.get("cleaned_df")
+    rules_df = st.session_state.get("rules_df")
+    if cleaned_df is None:
+        st.sidebar.caption("Data: not loaded yet — upload a file and apply the column mapping.")
+    else:
+        st.sidebar.caption(f"Data: ready ({len(cleaned_df):,} cleaned rows).")
+    if rules_df is None:
+        st.sidebar.caption("Static rules: not mined yet.")
+    else:
+        st.sidebar.caption(f"Static rules: {len(rules_df):,} mined — see Rules/Recommend tabs.")
+
+    if st.sidebar.button(
+        "Mine",
+        key="sidebar_mine_button",
+        help="Run Apriori once with the sidebar thresholds (cached) and share "
+             "the rules with the Rules and Recommend tabs.",
+    ):
+        cleaned_df = get_cleaned_df()
+        if cleaned_df is None or cleaned_df.empty:
+            st.sidebar.warning(
+                "No cleaned data to mine yet — upload a file and apply the "
+                "column mapping above first."
+            )
+            return
+        thresholds = st.session_state.get(
+            "thresholds",
+            {
+                "min_support": float(DEFAULT_MIN_SUPPORT),
+                "min_confidence": float(DEFAULT_MIN_CONFIDENCE),
+                "min_lift": float(DEFAULT_MIN_LIFT),
+                "max_len": int(DEFAULT_MAX_LEN),
+            },
+        )
+        min_product_frequency = int(
+            st.session_state.get("rules_min_product_frequency", 5)
+        )
+        rules, info = run_static_mining(cleaned_df, thresholds, min_product_frequency)
+        st.sidebar.success(
+            f"Mined {len(rules):,} rules from {info['baskets']:,} baskets "
+            f"in {info['runtime_s']:.2f} s."
+        )
+
+
 # ---------------------------------------------------------------------------
 # Main panel: preview + column mapping
 # ---------------------------------------------------------------------------
@@ -1113,8 +1299,8 @@ def render_explore_tab() -> None:
     """S2: KPIs and Plotly charts from cleaned mapped data."""
     st.header("Explore")
 
-    mapped_df = st.session_state.get("mapped_df")
-    if mapped_df is None:
+    cleaned_df = get_cleaned_df()
+    if cleaned_df is None:
         st.info(
             "Upload a file and apply the column mapping above — top products, "
             "basket size distribution and sales over time will appear here "
@@ -1122,9 +1308,9 @@ def render_explore_tab() -> None:
         )
         return
 
-    cleaned_df, report = _clean_cached(mapped_df)
-    st.session_state["cleaned_df"] = cleaned_df
-    st.session_state["cleaning_report"] = report
+    report = st.session_state.get("cleaning_report") or _clean_cached(
+        st.session_state["mapped_df"]
+    )[1]
 
     st.caption(
         f"Cleaning: {report['before_rows']:,} → {report['after_rows']:,} rows "
@@ -1144,7 +1330,7 @@ def render_explore_tab() -> None:
     kpi_products.metric("Products", f"{cleaned_df['StockCode'].nunique():,}")
     kpi_dates.metric("Date range", f"{start} → {end}" if start != "—" else "—")
 
-    top = top_products(cleaned_df)
+    top = _top_products_cached(cleaned_df)
     st.subheader("Top products by quantity sold")
     if top.empty:
         st.info("No products to rank in the cleaned data.")
@@ -1164,7 +1350,7 @@ def render_explore_tab() -> None:
                 )
             )
 
-    sizes = basket_sizes(cleaned_df)
+    sizes = _basket_sizes_cached(cleaned_df)
     st.subheader("Basket size distribution")
     if sizes.empty:
         st.info("No baskets to measure in the cleaned data.")
@@ -1176,7 +1362,7 @@ def render_explore_tab() -> None:
         )
         st.plotly_chart(basket_size_chart(sizes))
 
-    sales = sales_over_time(cleaned_df)
+    sales = _sales_over_time_cached(cleaned_df)
     st.subheader("Sales over time (daily revenue)")
     if sales.empty:
         st.info("No parseable InvoiceDate values — sales over time cannot be drawn.")
@@ -1188,19 +1374,14 @@ def render_rules_tab() -> None:
     """S3: mine static Apriori rules on demand and display the rule table."""
     st.header("Rules")
 
-    cleaned_df = st.session_state.get("cleaned_df")
+    cleaned_df = get_cleaned_df()
     if cleaned_df is None:
-        mapped_df = st.session_state.get("mapped_df")
-        if mapped_df is None:
-            st.info(
-                "Upload a file and apply the column mapping above — mined "
-                "association rules with support, confidence and lift will "
-                "appear here. Set thresholds in the sidebar first."
-            )
-            return
-        cleaned_df, report = _clean_cached(mapped_df)
-        st.session_state["cleaned_df"] = cleaned_df
-        st.session_state["cleaning_report"] = report
+        st.info(
+            "Upload a file and apply the column mapping above — mined "
+            "association rules with support, confidence and lift will "
+            "appear here. Set thresholds in the sidebar first."
+        )
+        return
 
     if cleaned_df.empty:
         st.warning("No valid rows after cleaning — check the column mapping above.")
@@ -1231,23 +1412,15 @@ def render_rules_tab() -> None:
         mine_clicked = st.button("Mine rules", key="mine_rules_button")
 
     if mine_clicked:
-        rules, info = mine_rules_for_ui(
-            cleaned_df,
-            min_support=thresholds["min_support"],
-            min_confidence=thresholds["min_confidence"],
-            min_lift=thresholds["min_lift"],
-            max_len=thresholds["max_len"],
-            min_product_frequency=int(min_product_frequency),
-        )
-        st.session_state["rules_df"] = rules
-        st.session_state["rules_info"] = info
+        run_static_mining(cleaned_df, thresholds, int(min_product_frequency))
 
     rules = st.session_state.get("rules_df")
     info = st.session_state.get("rules_info")
     if rules is None or info is None:
         st.info(
-            "No rules mined yet — click **Mine rules** to run Apriori on the "
-            "cleaned baskets using the sidebar thresholds."
+            "No rules mined yet — click **Mine rules** here (or **Mine** in "
+            "the sidebar) to run Apriori on the cleaned baskets using the "
+            "sidebar thresholds."
         )
         return
 
@@ -1258,10 +1431,10 @@ def render_rules_tab() -> None:
         "max_len": thresholds["max_len"],
         "min_product_frequency": int(min_product_frequency),
     }
-    if any(info.get(key) != value for key, value in current_params.items()):
+    if params_changed(info, current_params):
         st.warning(
             "Thresholds changed since the last mining run — click "
-            "**Mine rules** again to refresh the table."
+            "**Mine rules** (or the sidebar **Mine** button) again to refresh."
         )
 
     st.caption(
@@ -1285,7 +1458,7 @@ def render_rules_tab() -> None:
     metric_lift.metric("Max lift", f"{rules['lift'].max():.2f}")
     metric_conf.metric("Max confidence", f"{rules['confidence'].max():.2f}")
 
-    display = format_rules_for_display(rules, build_label_map(cleaned_df))
+    display = format_rules_for_display(rules, _label_map_cached(cleaned_df))
     st.dataframe(display)
     st.download_button(
         "Download rules (CSV)",
@@ -1300,21 +1473,32 @@ def render_time_compare_tab() -> None:
     """S4: per-window mining + lifecycle labels (stable/emerging/fading/seasonal)."""
     st.header("Time Compare")
 
-    cleaned_df = st.session_state.get("cleaned_df")
-    if cleaned_df is None:
-        mapped_df = st.session_state.get("mapped_df")
-        if mapped_df is None:
-            st.info(
-                "Upload a file and apply the column mapping above — rules will "
-                "be mined per time window and labelled stable, emerging, "
-                "fading or seasonal here."
-            )
-            return
-        cleaned_df, report = _clean_cached(mapped_df)
-        st.session_state["cleaned_df"] = cleaned_df
-        st.session_state["cleaning_report"] = report
+    # S7 wiring of Pragathi's P7 store: when ticked, the run below loads the
+    # bundled UCI snapshot (cached JSON read) instead of mining the uploaded
+    # file live. Unlike live mining it needs no uploaded data, so the
+    # checkbox renders before the cleaned-data guard.
+    use_precomputed = False
+    if precomputed_rules_available():
+        use_precomputed = st.checkbox(
+            "Use precomputed UCI store (bundled snapshot — no live mining)",
+            key="tc_use_precomputed",
+            help="Loads data/precomputed_rules.json (P7): windows, per-window "
+                 "rules and labelled rules mined once from the bundled UCI "
+                 "dataset. It is a snapshot of that dataset at its stored "
+                 "parameters — not mined from any file you upload here.",
+        )
 
-    if cleaned_df.empty:
+    cleaned_df = get_cleaned_df()
+    if cleaned_df is None and not use_precomputed:
+        st.info(
+            "Upload a file and apply the column mapping above — rules will "
+            "be mined per time window and labelled stable, emerging, "
+            "fading or seasonal here. Or tick the precomputed-store box "
+            "above to view the bundled UCI snapshot without uploading."
+        )
+        return
+
+    if cleaned_df is not None and cleaned_df.empty and not use_precomputed:
         st.warning("No valid rows after cleaning — check the column mapping above.")
         return
 
@@ -1361,17 +1545,20 @@ def render_time_compare_tab() -> None:
 
     if st.button("Run time comparison", key="tc_run_button"):
         try:
-            windows, labeled, info = run_time_comparison(
-                cleaned_df,
-                n_windows=int(n_windows),
-                min_baskets=int(min_baskets),
-                min_support=float(window_min_support),
-                min_confidence=thresholds["min_confidence"],
-                min_lift=thresholds["min_lift"],
-                max_len=thresholds["max_len"],
-                min_product_frequency=int(min_product_frequency),
-            )
-        except ValueError as exc:
+            if use_precomputed:
+                windows, labeled, info = load_precomputed_time_comparison()
+            else:
+                windows, labeled, info = run_time_comparison(
+                    cleaned_df,
+                    n_windows=int(n_windows),
+                    min_baskets=int(min_baskets),
+                    min_support=float(window_min_support),
+                    min_confidence=thresholds["min_confidence"],
+                    min_lift=thresholds["min_lift"],
+                    max_len=thresholds["max_len"],
+                    min_product_frequency=int(min_product_frequency),
+                )
+        except (ValueError, FileNotFoundError, OSError) as exc:
             st.session_state.pop("tc_windows", None)
             st.session_state.pop("tc_labeled_rules", None)
             st.session_state.pop("tc_info", None)
@@ -1388,7 +1575,8 @@ def render_time_compare_tab() -> None:
         st.info(
             "No time comparison yet — set the window controls above and click "
             "**Run time comparison** (confidence/lift/max_len come from the "
-            "sidebar thresholds)."
+            "sidebar thresholds), or tick the precomputed-store box to load "
+            "the bundled UCI snapshot instead of mining live."
         )
         return
 
@@ -1401,7 +1589,29 @@ def render_time_compare_tab() -> None:
         "max_len": thresholds["max_len"],
         "min_product_frequency": int(min_product_frequency),
     }
-    if any(info.get(key) != value for key, value in current_params.items()):
+    if info.get("source") == "precomputed":
+        # The store ignores the window controls; only its mining parameters
+        # can diverge from the current sidebar/tab settings.
+        mining_params = {
+            key: current_params[key]
+            for key in (
+                "min_support", "min_confidence", "min_lift",
+                "max_len", "min_product_frequency",
+            )
+        }
+        if params_changed(info, mining_params):
+            st.warning(
+                "Current thresholds differ from the parameters this snapshot "
+                "was mined with — untick the precomputed-store box and run "
+                "again for live mining at the current settings."
+            )
+        st.info(
+            f"Precomputed snapshot (P7) · source: {info.get('store_source')} · "
+            f"generated {info.get('generated_at')} · algorithm "
+            f"{info.get('algorithm')}. Loaded from the cached JSON store — "
+            "not mined from any file uploaded in this session."
+        )
+    elif params_changed(info, current_params):
         st.warning(
             "Window controls/thresholds changed since the last run — click "
             "**Run time comparison** again to refresh."
@@ -1409,7 +1619,8 @@ def render_time_compare_tab() -> None:
 
     st.caption(
         f"{info['included_windows']} of {info['total_windows']} windows included; "
-        f"{info['per_window_rules']:,} rule-window rows mined at window support ≥ "
+        f"{info['per_window_rules']:,} rule-window rows "
+        f"{'loaded from store' if info.get('source') == 'precomputed' else 'mined'} at window support ≥ "
         f"{info['min_support']:.3f}, confidence ≥ {info['min_confidence']:.2f}, "
         f"lift ≥ {info['min_lift']:.1f}, max_len = {info['max_len']}, product "
         f"frequency ≥ {info['min_product_frequency']} in {info['runtime_s']:.2f} s."
@@ -1453,7 +1664,8 @@ def render_time_compare_tab() -> None:
         ["All", *LIFECYCLE_ORDER],
         key="tc_lifecycle_filter",
     )
-    display = format_labeled_rules_for_display(labeled, build_label_map(cleaned_df), lifecycle_filter)
+    tab_labels = _label_map_cached(cleaned_df) if cleaned_df is not None else {}
+    display = format_labeled_rules_for_display(labeled, tab_labels, lifecycle_filter)
     st.caption(f"Showing {len(display):,} of {len(labeled):,} labeled rules.")
     st.dataframe(display)
 
@@ -1462,33 +1674,28 @@ def render_recommend_tab() -> None:
     """S5: cart multiselect → ranked, explained suggestions (REC-01)."""
     st.header("Recommend")
 
-    cleaned_df = st.session_state.get("cleaned_df")
+    cleaned_df = get_cleaned_df()
     if cleaned_df is None:
-        mapped_df = st.session_state.get("mapped_df")
-        if mapped_df is None:
-            st.info(
-                "Upload a file and apply the column mapping above — pick a "
-                "cart here to get ranked, explained product suggestions."
-            )
-            return
-        cleaned_df, report = _clean_cached(mapped_df)
-        st.session_state["cleaned_df"] = cleaned_df
-        st.session_state["cleaning_report"] = report
+        st.info(
+            "Upload a file and apply the column mapping above — pick a "
+            "cart here to get ranked, explained product suggestions."
+        )
+        return
 
     if cleaned_df.empty:
         st.warning("No valid rows after cleaning — check the column mapping above.")
         return
 
-    labels = build_label_map(cleaned_df)
-    popularity = popularity_map(cleaned_df)
+    labels = _label_map_cached(cleaned_df)
+    popularity = _popularity_cached(cleaned_df)
     options = sorted(popularity, key=lambda code: (-popularity[code], code))
 
     rules_df = st.session_state.get("rules_df")
     if rules_df is None:
         st.info(
             "No rules mined yet — recommendations will use the popularity "
-            "fallback only. Mine rules in the **Rules** tab first for "
-            "rule-based suggestions with explanations."
+            "fallback only. Click **Mine** in the sidebar (or mine in the "
+            "**Rules** tab) first for rule-based suggestions with explanations."
         )
 
     cart = st.multiselect(
@@ -1523,10 +1730,13 @@ def render_recommend_tab() -> None:
         return
 
     current_rules_count = 0 if rules_df is None else int(len(rules_df))
-    if (
-        [str(code) for code in cart] != params["cart"]
-        or int(top_k) != params["k"]
-        or current_rules_count != params["rules_count"]
+    if params_changed(
+        params,
+        {
+            "cart": [str(code) for code in cart],
+            "k": int(top_k),
+            "rules_count": current_rules_count,
+        },
     ):
         st.warning(
             "Cart, top-K or mined rules changed since the last recommendation "
@@ -1571,18 +1781,13 @@ def render_evaluation_tab() -> None:
     """S6: time-split hit-rate @ K vs most-popular baseline (EVAL-01)."""
     st.header("Evaluation")
 
-    cleaned_df = st.session_state.get("cleaned_df")
+    cleaned_df = get_cleaned_df()
     if cleaned_df is None:
-        mapped_df = st.session_state.get("mapped_df")
-        if mapped_df is None:
-            st.info(
-                "Upload a file and apply the column mapping above — hit rate "
-                "at K vs the most-popular baseline will appear here."
-            )
-            return
-        cleaned_df, report = _clean_cached(mapped_df)
-        st.session_state["cleaned_df"] = cleaned_df
-        st.session_state["cleaning_report"] = report
+        st.info(
+            "Upload a file and apply the column mapping above — hit rate "
+            "at K vs the most-popular baseline will appear here."
+        )
+        return
 
     if cleaned_df.empty:
         st.warning("No valid rows after cleaning — check the column mapping above.")
@@ -1667,7 +1872,7 @@ def render_evaluation_tab() -> None:
         "min_product_frequency": int(min_product_frequency),
         "algorithm": algorithm,
     }
-    if any(info.get(key) != value for key, value in current_params.items()):
+    if params_changed(info, current_params):
         st.warning(
             "Controls/thresholds changed since the last evaluation — click "
             "**Run evaluation** again to refresh."
@@ -1709,7 +1914,7 @@ def render_evaluation_tab() -> None:
 
     with st.expander("Per-case details (first 100)"):
         st.dataframe(
-            format_evaluation_details_for_display(result, build_label_map(cleaned_df))
+            format_evaluation_details_for_display(result, _label_map_cached(cleaned_df))
         )
 
 
@@ -1736,6 +1941,7 @@ def main() -> None:
 
     raw_df, source_name = render_sidebar_data_source()
     render_sidebar_thresholds()
+    render_sidebar_mine()
 
     st.title("Retail Basket Intelligence")
     st.subheader("Time-Aware Market Basket Analysis & Explainable Cart Recommendations")
@@ -1746,18 +1952,13 @@ def main() -> None:
 
     mapped_df = st.session_state.get("mapped_df")
     if raw_df is None:
+        # No data source: every derived result is invalid (S7 state sync —
+        # one place owns the key list, see src/utils.py).
+        clear_downstream_state(st.session_state)
         st.session_state.pop("mapped_df", None)
-        st.session_state.pop("cleaned_df", None)
-        st.session_state.pop("cleaning_report", None)
-        st.session_state.pop("rules_df", None)
-        st.session_state.pop("rules_info", None)
-        st.session_state.pop("tc_windows", None)
-        st.session_state.pop("tc_labeled_rules", None)
-        st.session_state.pop("tc_info", None)
-        st.session_state.pop("rec_result", None)
-        st.session_state.pop("rec_params", None)
-        st.session_state.pop("eval_result", None)
-        st.session_state.pop("eval_info", None)
+        st.session_state.pop("data_fingerprint", None)
+        st.session_state.pop("_data_source_id", None)
+        st.session_state.pop("_data_signature", None)
         mapped_df = None
         st.info(
             "Upload a retail CSV/Excel file in the sidebar "
@@ -1771,6 +1972,28 @@ def main() -> None:
         metric_source.metric("Source", source_name or "")
         render_column_mapping(raw_df, source_name or "")
         mapped_df = st.session_state.get("mapped_df")
+
+        if mapped_df is not None and (
+            st.session_state.get("data_source_name") == (source_name or "")
+        ):
+            # S7: clean the mapped data ONCE here (cached) and share it with
+            # all five tabs. Syncing fingerprints the mapped frame and, when
+            # the data changed, clears rules/time/recommend/evaluation
+            # results mined from the previous dataset.
+            cleaned_df, report = _clean_cached(mapped_df)
+            sync_cleaned_state(
+                st.session_state, mapped_df, cleaned_df, report
+            )
+        elif mapped_df is not None:
+            # A new file is selected but its mapping has not been applied
+            # yet — the stored mapping/results belong to the previous file,
+            # so drop them rather than showing stale tab results.
+            clear_downstream_state(st.session_state)
+            st.session_state.pop("mapped_df", None)
+            st.session_state.pop("data_fingerprint", None)
+            st.session_state.pop("_data_source_id", None)
+            st.session_state.pop("_data_signature", None)
+            mapped_df = None
 
     render_tabs()
 

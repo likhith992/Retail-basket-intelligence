@@ -35,6 +35,7 @@ from src.app import (
     hit_rate_chart,
     lifecycle_chart,
     lifecycle_counts,
+    load_precomputed_time_comparison,
     load_precomputed_rules_for_ui,
     mine_rules_for_ui,
     popularity_map,
@@ -54,6 +55,13 @@ UCI_COLUMNS = [
     "InvoiceNo", "StockCode", "Description", "Quantity",
     "InvoiceDate", "UnitPrice", "CustomerID", "Country",
 ]
+
+
+def _click_apply_mapping(at):
+    """Click Apply by label (S7: the sidebar Mine button precedes it)."""
+    button = next(b for b in at.button if b.label == "Apply column mapping")
+    button.click().run()
+    assert not at.exception
 
 
 # --- suggest_mapping -------------------------------------------------------
@@ -190,7 +198,7 @@ def test_app_upload_and_mapping_flow():
     assert not at.exception
 
     # Suggested mapping is valid, so Apply is enabled and stores mapped_df.
-    at.button[0].click().run()
+    _click_apply_mapping(at)
     assert not at.exception
     mapped = at.session_state["mapped_df"]
     # Order follows data_loading.REQUIRED_COLUMNS (Likhith's contract).
@@ -323,7 +331,7 @@ def test_app_explore_tab_after_upload_and_mapping():
     )
     at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
     assert not at.exception
-    at.button[0].click().run()
+    _click_apply_mapping(at)
     assert not at.exception
 
     # Explore tab cleaned the mapped data and stored it for later tabs.
@@ -450,7 +458,7 @@ def test_app_rules_tab_mines_rules_after_mapping():
         b"1002,A,Apple,1,2024-01-02,10.0\n"
     )
     at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
-    at.button[0].click().run()  # Apply column mapping
+    _click_apply_mapping(at)  # Apply column mapping
     assert not at.exception
 
     # Small demo file: lower the frequency filter so products survive.
@@ -606,7 +614,7 @@ def test_app_time_compare_tab_after_mapping():
         b"1004,C,Cherry,1,2024-02-05,2.0\n"
     )
     at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
-    at.button[0].click().run()  # Apply column mapping
+    _click_apply_mapping(at)  # Apply column mapping
     assert not at.exception
 
     _set_number_input(at, "tc_n_windows", 2)
@@ -731,7 +739,7 @@ def test_app_recommend_tab_rule_and_fallback_paths():
         b"1003,C,Cherry,1,2024-01-03,2.0\n"
     )
     at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
-    at.button[0].click().run()  # Apply column mapping
+    _click_apply_mapping(at)  # Apply column mapping
     assert not at.exception
 
     _set_number_input(at, "rules_min_product_frequency", 1)
@@ -875,7 +883,7 @@ def test_app_evaluation_tab_after_mapping():
         b"E2,C,Cherry,1,2024-02-02,2.0\n"
     )
     at.file_uploader[0].set_value(("retail.csv", csv_bytes, "text/csv")).run()
-    at.button[0].click().run()  # Apply column mapping
+    _click_apply_mapping(at)  # Apply column mapping
     assert not at.exception
 
     _set_slider(at, "eval_train_fraction", 0.5)
@@ -915,3 +923,172 @@ def test_app_precomputed_store_loads_without_mining(monkeypatch, tmp_path):
         "fading",
         "seasonal",
     }
+
+
+# --- Full-dashboard integration (S7) -----------------------------------------
+#
+# S7 acceptance: all 5 tabs connected to one shared cleaned dataset, caching
+# active on the expensive steps, and lazy mining (nothing mines on load or
+# on mapping — only the sidebar Mine / per-tab run buttons trigger work).
+
+S7_CSV = (
+    b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+    b"1001,A,Apple,1,2024-01-01,10.0\n"
+    b"1001,B,Banana,1,2024-01-01,5.0\n"
+    b"1002,A,Apple,1,2024-01-02,10.0\n"
+)
+
+
+def _upload_and_apply(at, csv_bytes=S7_CSV, name="retail.csv"):
+    at.file_uploader[0].set_value((name, csv_bytes, "text/csv")).run()
+    assert not at.exception
+    _click_apply_mapping(at)
+
+
+def test_app_s7_lazy_no_mining_until_sidebar_mine():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+    assert [t.label for t in at.tabs] == [
+        "Explore", "Rules", "Time Compare", "Recommend", "Evaluation",
+    ]
+    # Lazy: a fresh load has mined/evaluated nothing.
+    for key in ("rules_df", "tc_labeled_rules", "rec_result", "eval_result"):
+        assert key not in at.session_state
+
+    _upload_and_apply(at)
+    # Mapping cleans once (main sync) but still mines nothing.
+    assert len(at.session_state["cleaned_df"]) == 3
+    assert at.session_state["data_fingerprint"]
+    for key in ("rules_df", "tc_labeled_rules", "rec_result", "eval_result"):
+        assert key not in at.session_state
+
+    _set_number_input(at, "rules_min_product_frequency", 1)
+    mine_button = next(b for b in at.button if b.label == "Mine")
+    mine_button.click().run()
+    assert not at.exception
+
+    rules = at.session_state["rules_df"]
+    pairs = {
+        (tuple(rule["antecedent"]), tuple(rule["consequent"]))
+        for rule in rules.to_dict("records")
+    }
+    assert pairs == {(("A",), ("B",)), (("B",), ("A",))}
+
+    # Connected: the Recommend tab now uses these rules without re-mining.
+    cart_widget = next(
+        m for m in at.multiselect if getattr(m, "key", "") == "rec_cart"
+    )
+    cart_widget.set_value(["A"]).run()
+    assert not at.exception
+    recommend_button = next(b for b in at.button if b.label == "Recommend")
+    recommend_button.click().run()
+    assert not at.exception
+    result = at.session_state["rec_result"]
+    assert result["fallback_used"] is False
+    assert result["suggestions"][0]["product"] == "B"
+
+
+def test_app_s7_sidebar_mine_without_data_is_safe():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=60).run()
+    assert not at.exception
+    mine_button = next(b for b in at.button if b.label == "Mine")
+    mine_button.click().run()
+    assert not at.exception
+    assert "rules_df" not in at.session_state
+    assert at.sidebar.warning, "Mine with no data must warn, not crash/mine"
+
+
+def test_app_s7_new_file_invalidates_downstream_results():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    _upload_and_apply(at)
+    _set_number_input(at, "rules_min_product_frequency", 1)
+    mine_button = next(b for b in at.button if b.label == "Mine rules")
+    mine_button.click().run()
+    assert not at.exception
+    assert len(at.session_state["rules_df"]) == 2
+
+    other_csv = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"2001,C,Cherry,1,2024-03-01,2.0\n"
+        b"2001,D,Date,1,2024-03-01,3.0\n"
+    )
+    at.file_uploader[0].set_value(("other.csv", other_csv, "text/csv")).run()
+    assert not at.exception
+    # New file selected (mapping not applied yet): previous file's mined
+    # rules and cleaned data must not leak into the tabs.
+    assert "rules_df" not in at.session_state
+    assert "cleaned_df" not in at.session_state
+
+    _click_apply_mapping(at)
+    cleaned = at.session_state["cleaned_df"]
+    assert set(cleaned["StockCode"].astype(str)) == {"C", "D"}
+    assert "rules_df" not in at.session_state  # still lazy after re-mapping
+
+
+def test_app_s7_precomputed_time_compare_without_upload():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    assert not at.exception
+    # No upload at all: the P7 snapshot path must be reachable.
+    assert "cleaned_df" not in at.session_state
+    checkbox = next(
+        c for c in at.checkbox if getattr(c, "key", "") == "tc_use_precomputed"
+    )
+    checkbox.set_value(True).run()
+    assert not at.exception
+    run_button = next(b for b in at.button if b.label == "Run time comparison")
+    run_button.click().run()
+    assert not at.exception
+
+    labeled = at.session_state["tc_labeled_rules"]
+    info = at.session_state["tc_info"]
+    assert info["source"] == "precomputed"
+    assert info["store_source"]
+    assert len(labeled) == 1_286
+    assert lifecycle_counts(labeled) == {
+        "stable": 5, "emerging": 89, "fading": 57, "seasonal": 1_135,
+    }
+    assert info["per_window_rules"] == 2_046
+
+
+def test_load_precomputed_time_comparison_info_shape():
+    windows, labeled, info = load_precomputed_time_comparison()
+    assert len(windows) == 12
+    assert len(labeled) == 1_286
+    # Same keys the live path produces, plus provenance.
+    for key in (
+        "n_windows", "min_baskets", "min_support", "min_confidence",
+        "min_lift", "max_len", "min_product_frequency", "included_windows",
+        "total_windows", "per_window_rules", "runtime_s",
+    ):
+        assert key in info
+    assert info["min_support"] == pytest.approx(0.025)
+    assert info["included_windows"] == 12
+
+
+def test_s7_cached_wrappers_match_pure_helpers():
+    from src.app import (
+        _basket_sizes_cached,
+        _label_map_cached,
+        _popularity_cached,
+        _sales_over_time_cached,
+        _top_products_cached,
+    )
+
+    df = make_explore_df()
+    assert _label_map_cached(df) == build_label_map(df)
+    assert _popularity_cached(df) == popularity_map(df)
+    pd.testing.assert_frame_equal(_top_products_cached(df), top_products(df))
+    pd.testing.assert_series_equal(_basket_sizes_cached(df), basket_sizes(df))
+    pd.testing.assert_frame_equal(
+        _sales_over_time_cached(df), sales_over_time(df)
+    )
+    # Second calls hit the cache and return equal results.
+    assert _label_map_cached(df) == build_label_map(df)

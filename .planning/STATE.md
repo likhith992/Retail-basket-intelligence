@@ -1,8 +1,8 @@
 # State: Retail Basket Intelligence
 
 **Last updated:** 2026-12-10  
-**Current phase:** Week 3 — Time-Aware Comparison  
-**Overall status:** 🟢 In progress — L1–L8, P1–P7, K1–K8, S1–S6 complete/merged; P8, S7–S10 pending
+**Current phase:** Week 5 — Integration & Performance
+**Overall status:** 🟢 In progress — L1–L8, P1–P8, K1–K8, S1–S6 complete/merged; S7 implemented on `feat/sba` (PR pending); S8–S10 pending
 
 ## Phase Progress
 
@@ -12,7 +12,7 @@
 | Cleaning & Static Rule Mining | Week 2 | ✅ Complete | L2 — Cleaning pipeline; L3 — StockCode lookup + basket matrix; L4 — Basket matrix included in L3; L5 — End-to-end pipeline; L6 — Smoke tests; K2 — Antecedent matching |
 | Time-Aware Comparison | Week 3 | ✅ Complete | P3 — Equal-length windows (merged, PR #14); P4 — Per-window Apriori + matching (merged, PR #16); P5 — Lifecycle labels (merged, PR #18); P6 — FP-Growth comparison (merged, PR #19); S4 — Time Compare tab (merged, PR #20); P7 — Precomputed JSON store + cached app loader (merged, PR #31) |
 | Recommender & Evaluation | Week 4 | ✅ Complete | K1–K8 merged (contract, matching, ranking/explanations, fallback, time-split holdout, hit-rate @ K, baseline comparison PR #32, fixture tests PR #34); S5 merged via PR #25; S6 Evaluation tab merged via PR #35 |
-| Integration & Performance | Week 5 | ⬜ Not started | — |
+| Integration & Performance | Week 5 | 🟡 In progress | S7 — full-dashboard integration: shared cleaned state, caching, lazy Mine, P7 store wiring (`feat/sba`, PR pending) |
 | Testing, Report, Demo | Week 6 | ⬜ Not started | — |
 
 ## Task Completion (by member)
@@ -62,14 +62,15 @@
 | S4 | ✅ Complete | Time Compare tab: windows table, lifecycle metrics/chart, labeled-rules table with filter — built on merged P3–P5 (`src/time_compare.py`) without P6 by team decision (P6 FP-Growth comparison is not an input to this tab; still pending with Pragathi). Reproduces P5 counts on bundled UCI at defaults |
 | S5 | ✅ Complete | Recommend tab: cart multiselect + top-K, ranked suggestions with contract explanations (rule path) and popularity fallback — `src/app.py`, `tests/test_app.py` (6 new tests) |
 | S6 | ✅ Complete | Evaluation tab: time-split hit-rate @ K chart vs most-popular baseline (Khushi's `build_holdout`/`evaluate`), params + periods + runtime caption — `src/app.py`, `tests/test_app.py` (5 new tests). Measured on bundled UCI at defaults: 3.1% vs 1.7% baseline (see Honesty section) |
-| S7 | ⬜ Pending | Depends on L8, P8, K7 |
+| S7 | ✅ Complete — `feat/sba` (PR pending) | All tabs connected on one shared cleaned dataset (`main()` sync via `src/utils.py` fingerprint; new data invalidates downstream rules/time/recommend/eval results); caching on label map, popularity, Explore aggregates, `evaluate()` plus existing load/clean/basket/mine/windows/holdout caches; sidebar **Mine** lazy trigger (+ per-tab run buttons) — nothing mines on load/mapping; Time Compare wired to P7 precomputed store with provenance (`tc_use_precomputed`); S7 AppTests in `tests/test_app.py` + `tests/test_utils.py`. Verified on bundled UCI: 524,878 cleaned rows, sidebar Mine reproduces P2's 62 rules, reruns preserve results |
 | S8 | ⬜ Pending | |
 | S9 | ⬜ Pending | Depends on all complete |
 | S10 | ⬜ Pending | |
 
 ## Active PRs
 
-- None open (PR #31 P7, PR #33 L8, PR #35 S6 all merged)
+- None open (PR #31 P7, PR #33 L8, PR #35 S6, PR #36 P8 all merged)
+- S7 on `feat/sba` — PR pending creation/review
 
 ## Merged PRs
 
@@ -142,7 +143,14 @@
   leave-one-out cases; hit rate @ 5 = 3.1% (6,953 hits) vs most-popular
   baseline 1.7% (3,834 hits); evaluation runtime 609 s — disclosed in
   the tab and the S6 PR because full-UCI runs are slow
-- Task codes reflect actual state: L1–L8, P1–P7, K1–K8 and S1–S6 complete/merged; P8, S7–S10 pending
+- S7 verified on bundled UCI via AppTest: load → map → clean
+  (541,909 → 524,878 rows) with no mining until sidebar **Mine**, which
+  reproduced the known 62 static rules at defaults; a subsequent rerun
+  preserved the mined rules; selecting a new file before applying its
+  mapping clears the previous file's cleaned/results state (covered by
+  the S7 AppTests on small fixtures). No new performance numbers claimed
+  beyond these measured runs
+- Task codes reflect actual state: L1–L8, P1–P8, K1–K8 and S1–S6 complete/merged; S7 complete on `feat/sba` (PR pending); S8–S10 pending
 - No illustrative results presented as real
 
 ---
