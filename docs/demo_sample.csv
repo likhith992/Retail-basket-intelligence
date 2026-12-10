@@ -1,0 +1,11 @@
+Invoice Number,SKU,Product Name,Qty,Date,Price
+T1,A,Apple,1,2024-01-01,10.0
+T1,B,Banana,1,2024-01-01,5.0
+T2,A,Apple,1,2024-01-02,10.0
+T2,B,Banana,1,2024-01-02,5.0
+T3,A,Apple,1,2024-01-03,10.0
+T3,C,Cherry,1,2024-01-03,2.0
+E1,A,Apple,1,2024-02-01,10.0
+E1,B,Banana,1,2024-02-01,5.0
+E2,A,Apple,1,2024-02-02,10.0
+E2,C,Cherry,1,2024-02-02,2.0
