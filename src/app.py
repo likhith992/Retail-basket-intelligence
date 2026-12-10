@@ -42,7 +42,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 import pandas as pd
 import plotly.express as px
+import plotly.io as pio
 import streamlit as st
+
+# S8 dashboard polish: one consistent light chart theme across all tabs.
+pio.templates.default = "plotly_white"
 
 from src.basket_matrix import build_basket_matrix, build_stockcode_lookup
 from src.cleaning import clean_data
@@ -72,8 +76,10 @@ from src.time_compare import (
     load_precomputed_store,
 )
 from src.utils import (
+    build_pipeline_status,
     clear_downstream_state,
     params_changed,
+    prune_session_cart,
     sync_cleaned_state,
 )
 
@@ -1060,7 +1066,11 @@ def get_cleaned_df() -> Optional[pd.DataFrame]:
     mapped_df = st.session_state.get("mapped_df")
     if mapped_df is None:
         return None
-    cleaned_df, report = _clean_cached(mapped_df)
+    try:
+        cleaned_df, report = _clean_cached(mapped_df)
+    except Exception as exc:  # S8: bad types must not crash every tab
+        st.session_state["cleaning_error"] = f"{exc}"
+        return None
     sync_cleaned_state(st.session_state, mapped_df, cleaned_df, report)
     return cleaned_df
 
@@ -1184,16 +1194,10 @@ def render_sidebar_mine() -> None:
     data/rules are ready so the lazy state is visible, not a silent no-op.
     """
     st.sidebar.header("Mine")
-    cleaned_df = st.session_state.get("cleaned_df")
-    rules_df = st.session_state.get("rules_df")
-    if cleaned_df is None:
-        st.sidebar.caption("Data: not loaded yet — upload a file and apply the column mapping.")
-    else:
-        st.sidebar.caption(f"Data: ready ({len(cleaned_df):,} cleaned rows).")
-    if rules_df is None:
-        st.sidebar.caption("Static rules: not mined yet.")
-    else:
-        st.sidebar.caption(f"Static rules: {len(rules_df):,} mined — see Rules/Recommend tabs.")
+    st.sidebar.caption(
+        "Runs static Apriori once (cached) with the thresholds above; "
+        "the Rules and Recommend tabs share the result."
+    )
 
     if st.sidebar.button(
         "Mine",
@@ -1220,10 +1224,55 @@ def render_sidebar_mine() -> None:
         min_product_frequency = int(
             st.session_state.get("rules_min_product_frequency", 5)
         )
-        rules, info = run_static_mining(cleaned_df, thresholds, min_product_frequency)
+        try:
+            rules, info = run_static_mining(
+                cleaned_df, thresholds, min_product_frequency
+            )
+        except Exception as exc:  # S8: surface, never a bare traceback
+            st.session_state.pop("rules_df", None)
+            st.session_state.pop("rules_info", None)
+            st.sidebar.error(f"Mining failed: {exc}")
+            return
         st.sidebar.success(
             f"Mined {len(rules):,} rules from {info['baskets']:,} baskets "
             f"in {info['runtime_s']:.2f} s."
+        )
+
+    # Status captions AFTER the button handler (S8): they reflect this
+    # run's sync/mining instead of lagging one rerun behind.
+    cleaned_df = st.session_state.get("cleaned_df")
+    rules_df = st.session_state.get("rules_df")
+    if cleaned_df is None:
+        st.sidebar.caption("Data: not loaded yet — upload a file and apply the column mapping.")
+    else:
+        st.sidebar.caption(f"Data: ready ({len(cleaned_df):,} cleaned rows).")
+    if rules_df is None:
+        st.sidebar.caption("Static rules: not mined yet.")
+    else:
+        st.sidebar.caption(f"Static rules: {len(rules_df):,} mined — see Rules/Recommend tabs.")
+
+
+def render_sidebar_about() -> None:
+    """Sidebar guidance panel (S8 polish): how to drive the demo + honesty rule."""
+    with st.sidebar.expander("About & how to use"):
+        st.markdown(
+            "**Retail Basket Intelligence** (BCS586) — time-aware, explainable "
+            "market basket analysis. Team: Likhith (data), Pragathi (mining), "
+            "Khushi (recommender/evaluation), S B Adhya (interface/docs)."
+        )
+        st.markdown(
+            "**1.** Upload a retail CSV/Excel (or tick the bundled UCI "
+            "dataset) and apply the column mapping.  "
+            "**2.** Set mining thresholds, then click **Mine** in the sidebar "
+            "or **Mine rules** in the Rules tab.  "
+            "**3.** Explore charts appear automatically; Time Compare, "
+            "Recommend and Evaluation each run from their own button."
+        )
+        st.markdown(
+            "**Honesty rule:** the dashboard only shows numbers computed live "
+            "from your mapped data — or, for the ticked precomputed option in "
+            "Time Compare, a clearly-labelled bundled-UCI snapshot. Nothing "
+            "here presents illustrative results as measured ones."
         )
 
 
@@ -1308,17 +1357,15 @@ def render_explore_tab() -> None:
         )
         return
 
-    report = st.session_state.get("cleaning_report") or _clean_cached(
-        st.session_state["mapped_df"]
-    )[1]
-
-    st.caption(
-        f"Cleaning: {report['before_rows']:,} → {report['after_rows']:,} rows "
-        f"(removed {report['removed_missing_keys']:,} missing keys, "
-        f"{report['removed_cancelled_invoices']:,} cancelled, "
-        f"{report['removed_nonpositive_qty_price']:,} non-positive qty/price, "
-        f"{report['removed_duplicates']:,} duplicates)."
-    )
+    report = st.session_state.get("cleaning_report")
+    if report:
+        st.caption(
+            f"Cleaning: {report['before_rows']:,} → {report['after_rows']:,} rows "
+            f"(removed {report['removed_missing_keys']:,} missing keys, "
+            f"{report['removed_cancelled_invoices']:,} cancelled, "
+            f"{report['removed_nonpositive_qty_price']:,} non-positive qty/price, "
+            f"{report['removed_duplicates']:,} duplicates)."
+        )
     if cleaned_df.empty:
         st.warning("No valid rows remain after cleaning — check the column mapping above.")
         return
@@ -1412,7 +1459,12 @@ def render_rules_tab() -> None:
         mine_clicked = st.button("Mine rules", key="mine_rules_button")
 
     if mine_clicked:
-        run_static_mining(cleaned_df, thresholds, int(min_product_frequency))
+        try:
+            run_static_mining(cleaned_df, thresholds, int(min_product_frequency))
+        except Exception as exc:  # S8: surface mining errors in the tab
+            st.session_state.pop("rules_df", None)
+            st.session_state.pop("rules_info", None)
+            st.error(f"Mining failed: {exc}")
 
     rules = st.session_state.get("rules_df")
     info = st.session_state.get("rules_info")
@@ -1668,6 +1720,14 @@ def render_time_compare_tab() -> None:
     display = format_labeled_rules_for_display(labeled, tab_labels, lifecycle_filter)
     st.caption(f"Showing {len(display):,} of {len(labeled):,} labeled rules.")
     st.dataframe(display)
+    st.download_button(
+        "Download labeled rules (CSV)",
+        data=display.to_csv(index=False).encode("utf-8"),
+        file_name="time_compare_rules.csv",
+        mime="text/csv",
+        key="tc_download_button",
+        disabled=display.empty,
+    )
 
 
 def render_recommend_tab() -> None:
@@ -1689,6 +1749,9 @@ def render_recommend_tab() -> None:
     labels = _label_map_cached(cleaned_df)
     popularity = _popularity_cached(cleaned_df)
     options = sorted(popularity, key=lambda code: (-popularity[code], code))
+    # S8: drop cart picks from a previous dataset before the widget renders,
+    # so switching files never leaves invalid multiselect values behind.
+    prune_session_cart(st.session_state, options)
 
     rules_df = st.session_state.get("rules_df")
     if rules_df is None:
@@ -1716,13 +1779,19 @@ def render_recommend_tab() -> None:
             st.session_state.pop("rec_params", None)
             st.warning("Select at least one product to get recommendations.")
         else:
-            result = build_recommendations(cleaned_df, rules_df, cart, int(top_k))
-            st.session_state["rec_result"] = result
-            st.session_state["rec_params"] = {
-                "cart": [str(code) for code in cart],
-                "k": int(top_k),
-                "rules_count": 0 if rules_df is None else int(len(rules_df)),
-            }
+            try:
+                result = build_recommendations(cleaned_df, rules_df, cart, int(top_k))
+            except Exception as exc:  # S8: surface, never a bare traceback
+                st.session_state.pop("rec_result", None)
+                st.session_state.pop("rec_params", None)
+                st.error(f"Recommendations could not be built: {exc}")
+            else:
+                st.session_state["rec_result"] = result
+                st.session_state["rec_params"] = {
+                    "cart": [str(code) for code in cart],
+                    "k": int(top_k),
+                    "rules_count": 0 if rules_df is None else int(len(rules_df)),
+                }
 
     result = st.session_state.get("rec_result")
     params = st.session_state.get("rec_params")
@@ -1770,10 +1839,18 @@ def render_recommend_tab() -> None:
         )
 
     with st.expander("Suggestions (table)"):
-        st.dataframe(format_suggestions_for_display(result, labels))
+        suggestions_display = format_suggestions_for_display(result, labels)
+        st.dataframe(suggestions_display)
         st.caption(
             "Explanations are generated verbatim by the recommender contract "
             "(StockCodes with real rule metrics; fallback metrics show —)."
+        )
+        st.download_button(
+            "Download suggestions (CSV)",
+            data=suggestions_display.to_csv(index=False).encode("utf-8"),
+            file_name="recommendations.csv",
+            mime="text/csv",
+            key="rec_download_button",
         )
 
 
@@ -1913,8 +1990,17 @@ def render_evaluation_tab() -> None:
     )
 
     with st.expander("Per-case details (first 100)"):
-        st.dataframe(
-            format_evaluation_details_for_display(result, _label_map_cached(cleaned_df))
+        eval_display = format_evaluation_details_for_display(
+            result, _label_map_cached(cleaned_df)
+        )
+        st.dataframe(eval_display)
+        st.download_button(
+            "Download evaluation details (first 100 cases, CSV)",
+            data=eval_display.to_csv(index=False).encode("utf-8"),
+            file_name="evaluation_details.csv",
+            mime="text/csv",
+            key="eval_download_button",
+            disabled=eval_display.empty,
         )
 
 
@@ -1941,7 +2027,9 @@ def main() -> None:
 
     raw_df, source_name = render_sidebar_data_source()
     render_sidebar_thresholds()
-    render_sidebar_mine()
+    # NOTE (S8): the sidebar Mine/About sections render AFTER the mapping +
+    # cleaning sync below, so their status captions and the Mine handler
+    # always see this run's cleaned data instead of last run's state.
 
     st.title("Retail Basket Intelligence")
     st.subheader("Time-Aware Market Basket Analysis & Explainable Cart Recommendations")
@@ -1980,10 +2068,24 @@ def main() -> None:
             # all five tabs. Syncing fingerprints the mapped frame and, when
             # the data changed, clears rules/time/recommend/evaluation
             # results mined from the previous dataset.
-            cleaned_df, report = _clean_cached(mapped_df)
-            sync_cleaned_state(
-                st.session_state, mapped_df, cleaned_df, report
-            )
+            # S8: a cleaning failure (e.g. non-numeric Quantity) is shown
+            # here and leaves no cleaned data — tabs prompt for a fix
+            # instead of crashing. The mapping itself is kept for re-apply.
+            try:
+                cleaned_df, report = _clean_cached(mapped_df)
+            except Exception as exc:
+                clear_downstream_state(st.session_state)
+                st.session_state["cleaning_error"] = f"{exc}"
+                st.error(
+                    f"Cleaning failed: {exc}. Check the column mapping and "
+                    "that Quantity/UnitPrice are numeric, then re-apply the "
+                    "mapping."
+                )
+            else:
+                st.session_state.pop("cleaning_error", None)
+                sync_cleaned_state(
+                    st.session_state, mapped_df, cleaned_df, report
+                )
         elif mapped_df is not None:
             # A new file is selected but its mapping has not been applied
             # yet — the stored mapping/results belong to the previous file,
@@ -1995,7 +2097,17 @@ def main() -> None:
             st.session_state.pop("_data_signature", None)
             mapped_df = None
 
+    render_sidebar_mine()
+    render_sidebar_about()
     render_tabs()
+
+    if raw_df is not None:
+        # S8 pipeline status footer: rendered after the tabs so it reflects
+        # results mined/evaluated during this same run, not the last one.
+        st.divider()
+        st.caption(
+            "Pipeline status · " + build_pipeline_status(st.session_state, source_name)
+        )
 
 
 if __name__ == "__main__":

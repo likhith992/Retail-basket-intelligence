@@ -11,9 +11,11 @@ import pytest
 
 from src.utils import (
     DOWNSTREAM_SESSION_KEYS,
+    build_pipeline_status,
     clear_downstream_state,
     dataframe_fingerprint,
     params_changed,
+    prune_session_cart,
     sync_cleaned_state,
 )
 
@@ -149,3 +151,49 @@ def test_params_changed_detects_drift_and_missing_keys():
     # Extra stored keys do not matter; no stored result is never stale.
     assert params_changed({**stored, "extra": 1}, {"k": 5}) is False
     assert params_changed(None, {"k": 5}) is False
+
+
+# --- prune_session_cart (S8) -------------------------------------------------
+
+def test_prune_session_cart_removes_unknown_codes_keeps_order():
+    state: dict = {"rec_cart": ["B", "X", "A", "gone"]}
+    removed = prune_session_cart(state, {"A", "B"})
+    assert removed == ["X", "gone"]
+    assert state["rec_cart"] == ["B", "A"]
+
+
+def test_prune_session_cart_noop_cases():
+    state: dict = {}
+    assert prune_session_cart(state, {"A"}) == []
+    assert "rec_cart" not in state
+
+    state = {"rec_cart": ["A", "B"]}
+    assert prune_session_cart(state, ["A", "B", "C"]) == []
+    assert state["rec_cart"] == ["A", "B"]
+
+
+# --- build_pipeline_status (S8) ------------------------------------------------
+
+def test_build_pipeline_status_progression():
+    assert build_pipeline_status({}, None) == "Source: — · no mapping applied yet"
+
+    mapped_only = {"mapped_df": make_mapped_df()}
+    status = build_pipeline_status(mapped_only, "retail.csv")
+    assert status == "Source: retail.csv · mapped — not cleaned yet"
+
+    ready = {
+        "mapped_df": make_mapped_df(),
+        "cleaned_df": make_mapped_df(),
+        "rules_df": pd.DataFrame({"rule_id": ["R-1", "R-2"]}),
+        "tc_labeled_rules": pd.DataFrame({"rule_id": ["R-1"]}),
+        "eval_result": object(),
+    }
+    status = build_pipeline_status(ready, "retail.csv")
+    assert status == (
+        "Source: retail.csv · 3 cleaned rows · 2 static rules mined · "
+        "time comparison ready · evaluation ready"
+    )
+
+    cleaned_no_rules = {"cleaned_df": make_mapped_df()}
+    status = build_pipeline_status(cleaned_no_rules, "retail.csv")
+    assert "no static rules mined yet" in status
