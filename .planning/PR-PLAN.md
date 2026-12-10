@@ -59,7 +59,7 @@ Git workflow and branch strategy for the Retail Basket Intelligence 6-week mini 
 | P5 | Label rule lifecycle: stable, emerging, fading, seasonal | `src/time_compare.py`, `tests/test_time_compare.py` | Each rule labeled correctly based on presence across periods | P4 | ✅ Complete — merged (PR #18) |
 | P6 | Optional FP-Growth comparison on same windows; document runtime differences | `src/mining.py`, `src/time_compare.py`, `tests/test_mining.py`, `tests/test_time_compare.py`, `docs/fp_growth_comparison.md` | FP-Growth runs optionally; runtime vs Apriori documented | P5 | ✅ Complete — merged via PR #19; Apriori remains default |
 | P7 | Precompute per-window rule store for offline caching | `src/time_compare.py`, `data/precomputed_rules.json`, `src/app.py`, `tests/test_time_compare.py`, `tests/test_app.py`, `docs/precomputed_store.md` | Precomputed rules loadable via cache; app-side cached loader replaces live mining | P6 | ✅ Complete — merged via PR #31 |
-| P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ⬜ Pending |
+| P8 | Time-window rule comparison report: stable/emerging/fading/seasonal distribution across windows | `docs/time_window_report.md`, `tests/test_rule_labels.py` | Rule lifecycle distribution documented; labels verified against windows | P7 | ✅ Complete — 17 tests; labels re-verified against window presence |
 
 **Cross-cutting responsibilities (Pragathi):**
 - Owns association rule mining and time-aware comparison
