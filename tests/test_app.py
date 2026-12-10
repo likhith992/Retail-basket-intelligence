@@ -1092,3 +1092,179 @@ def test_s7_cached_wrappers_match_pure_helpers():
     )
     # Second calls hit the cache and return equal results.
     assert _label_map_cached(df) == build_label_map(df)
+
+
+# --- Dashboard polish & session state (S8) -----------------------------------
+#
+# S8 acceptance: UI polished; state preserved across interactions. Covered
+# here: consistent chart theme, pipeline status strip + sidebar guidance,
+# preserved widget/results state across unrelated interactions, cart picks
+# pruned when the dataset changes, cleaning failures surfaced without
+# crashing, and CSV downloads on every result tab.
+
+EVAL_CSV = (
+    b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+    b"T1,A,Apple,1,2024-01-01,10.0\n"
+    b"T1,B,Banana,1,2024-01-01,5.0\n"
+    b"T2,A,Apple,1,2024-01-02,10.0\n"
+    b"T2,B,Banana,1,2024-01-02,5.0\n"
+    b"T3,A,Apple,1,2024-01-03,10.0\n"
+    b"T3,C,Cherry,1,2024-01-03,2.0\n"
+    b"E1,A,Apple,1,2024-02-01,10.0\n"
+    b"E1,B,Banana,1,2024-02-01,5.0\n"
+    b"E2,A,Apple,1,2024-02-02,10.0\n"
+    b"E2,C,Cherry,1,2024-02-02,2.0\n"
+)
+
+
+def test_plotly_theme_is_plotly_white():
+    import plotly.io as pio
+
+    assert pio.templates.default == "plotly_white"
+
+
+def test_app_s8_status_strip_and_about_panel():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    _upload_and_apply(at)
+
+    captions = [c.value for c in at.caption]
+    assert any(
+        "Source: retail.csv" in c
+        and "3 cleaned rows" in c
+        and "no static rules mined yet" in c
+        for c in captions
+    )
+    # Sidebar Mine status reflects THIS run's sync, not the previous run's.
+    sidebar_captions = [c.value for c in at.sidebar.caption]
+    assert any("Data: ready (3 cleaned rows)" in c for c in sidebar_captions)
+
+    sidebar_markdown = "\n".join(m.value for m in at.sidebar.markdown)
+    assert "Honesty rule" in sidebar_markdown
+    assert "How to use" not in sidebar_markdown  # expander title, not body
+    assert "**1.** Upload a retail CSV/Excel" in sidebar_markdown
+
+    _set_number_input(at, "rules_min_product_frequency", 1)
+    mine_button = next(b for b in at.button if b.label == "Mine rules")
+    mine_button.click().run()
+    assert not at.exception
+    captions = [c.value for c in at.caption]
+    assert any("2 static rules mined" in c for c in captions)
+
+
+def test_app_s8_state_preserved_across_interactions():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    _upload_and_apply(at)
+    _set_number_input(at, "rules_min_product_frequency", 1)
+    mine_button = next(b for b in at.button if b.label == "Mine rules")
+    mine_button.click().run()
+    assert not at.exception
+
+    cart_widget = next(
+        m for m in at.multiselect if getattr(m, "key", "") == "rec_cart"
+    )
+    cart_widget.set_value(["A"]).run()
+    recommend_button = next(b for b in at.button if b.label == "Recommend")
+    recommend_button.click().run()
+    assert not at.exception
+    assert at.session_state["rec_result"]["suggestions"][0]["product"] == "B"
+
+    # An unrelated interaction (sidebar slider) reruns the whole script:
+    # mined rules, cart selection and the recommendation must all survive.
+    _set_slider(at, "thr_min_support", 0.05)
+    assert at.session_state["thresholds"]["min_support"] == pytest.approx(0.05)
+    assert len(at.session_state["rules_df"]) == 2
+    assert at.session_state["rec_cart"] == ["A"]
+    assert at.session_state["rec_result"]["suggestions"][0]["product"] == "B"
+    assert len(at.session_state["cleaned_df"]) == 3
+
+
+def test_app_s8_cart_pruned_when_data_changes():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    _upload_and_apply(at)
+    cart_widget = next(
+        m for m in at.multiselect if getattr(m, "key", "") == "rec_cart"
+    )
+    cart_widget.set_value(["A"]).run()
+    assert not at.exception
+    assert at.session_state["rec_cart"] == ["A"]
+
+    other_csv = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"2001,C,Cherry,1,2024-03-01,2.0\n"
+        b"2001,D,Date,1,2024-03-01,3.0\n"
+    )
+    at.file_uploader[0].set_value(("other.csv", other_csv, "text/csv")).run()
+    assert not at.exception
+    _click_apply_mapping(at)
+
+    cleaned = at.session_state["cleaned_df"]
+    assert set(cleaned["StockCode"].astype(str)) == {"C", "D"}
+    # "A" does not exist in the new data: the cart pick is pruned, no error.
+    assert at.session_state["rec_cart"] == []
+
+
+def test_app_s8_bad_numeric_types_do_not_crash():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    bad_csv = (
+        b"Invoice Number,SKU,Product Name,Qty,Date,Price\n"
+        b"3001,A,Apple,not-a-number,2024-01-01,10.0\n"
+        b"3001,B,Banana,1,2024-01-01,5.0\n"
+    )
+    at.file_uploader[0].set_value(("retail.csv", bad_csv, "text/csv")).run()
+    assert not at.exception
+    _click_apply_mapping(at)
+
+    # Cleaning failed cleanly: no cleaned data, mapping kept for a fix,
+    # a visible error, and tabs fall back to their prompts (no traceback).
+    assert "cleaned_df" not in at.session_state
+    assert "mapped_df" in at.session_state
+    assert "cleaning_error" in at.session_state
+    assert any("Cleaning failed" in e.value for e in at.error)
+
+    at.run()
+    assert not at.exception
+
+
+def test_app_s8_downloads_on_time_recommend_and_evaluation_tabs():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP_PATH, default_timeout=120).run()
+    _upload_and_apply(at, EVAL_CSV)
+
+    # Time Compare (live path) -> labeled-rules download.
+    _set_number_input(at, "tc_n_windows", 2)
+    _set_number_input(at, "tc_min_baskets", 1)
+    _set_number_input(at, "tc_min_product_frequency", 1)
+    tc_button = next(b for b in at.button if b.label == "Run time comparison")
+    tc_button.click().run()
+    assert not at.exception
+    assert "Download labeled rules (CSV)" in {d.label for d in at.download_button}
+
+    # Evaluation -> per-case details download.
+    _set_slider(at, "eval_train_fraction", 0.5)
+    _set_slider(at, "eval_k", 1)
+    _set_number_input(at, "eval_min_product_frequency", 1)
+    eval_button = next(b for b in at.button if b.label == "Run evaluation")
+    eval_button.click().run()
+    assert not at.exception
+    assert "Download evaluation details (first 100 cases, CSV)" in {
+        d.label for d in at.download_button
+    }
+
+    # Recommend -> suggestions download.
+    cart_widget = next(
+        m for m in at.multiselect if getattr(m, "key", "") == "rec_cart"
+    )
+    cart_widget.set_value(["A"]).run()
+    recommend_button = next(b for b in at.button if b.label == "Recommend")
+    recommend_button.click().run()
+    assert not at.exception
+    assert "Download suggestions (CSV)" in {d.label for d in at.download_button}

@@ -100,6 +100,56 @@ def params_changed(
     return any(stored.get(key) != value for key, value in current.items())
 
 
+def prune_session_cart(state: MutableMapping[str, Any], valid_codes: Any) -> list[str]:
+    """
+    Drop cart selections (``rec_cart``) that no longer exist in the data (S8).
+
+    Widget state survives a data change by design, but a multiselect value
+    naming products from the previous file is meaningless (and can error)
+    in the new file. Returns the removed codes, preserving the order of
+    the survivors. No ``rec_cart`` key is a no-op.
+    """
+    cart = state.get("rec_cart")
+    if not cart:
+        return []
+    valid = {str(code) for code in valid_codes}
+    kept = [str(code) for code in cart if str(code) in valid]
+    removed = [str(code) for code in cart if str(code) not in valid]
+    if removed:
+        state["rec_cart"] = kept
+    return removed
+
+
+def build_pipeline_status(state: Mapping[str, Any], source_name: Any = None) -> str:
+    """
+    One-line pipeline readiness summary for the dashboard header (S8).
+
+    Derived purely from session state: source, cleaned rows, and which
+    downstream results are ready. Returned as a single ``" · "``-joined
+    string so the UI can render it as one caption.
+    """
+    parts = [f"Source: {source_name or '—'}"]
+    cleaned = state.get("cleaned_df")
+    if cleaned is not None:
+        parts.append(f"{len(cleaned):,} cleaned rows")
+    elif state.get("mapped_df") is not None:
+        parts.append("mapped — not cleaned yet")
+    else:
+        parts.append("no mapping applied yet")
+
+    rules = state.get("rules_df")
+    if rules is not None:
+        parts.append(f"{len(rules):,} static rules mined")
+    elif cleaned is not None:
+        parts.append("no static rules mined yet")
+
+    if state.get("tc_labeled_rules") is not None:
+        parts.append("time comparison ready")
+    if state.get("eval_result") is not None:
+        parts.append("evaluation ready")
+    return " · ".join(parts)
+
+
 def sync_cleaned_state(
     state: MutableMapping[str, Any],
     mapped_df: pd.DataFrame,
